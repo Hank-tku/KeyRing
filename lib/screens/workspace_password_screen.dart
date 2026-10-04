@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/workspace.dart';
 import '../services/password_repository.dart';
 import '../services/workspace_access_service.dart';
@@ -69,8 +70,14 @@ class _WorkspacePasswordScreenState extends State<WorkspacePasswordScreen> {
           );
       }
       if (mounted) Navigator.pop(context, true);
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on PlatformException {
+      if (mounted) {
+        setState(() => _error = '无法访问系统安全存储，请确认系统钥匙串已解锁后重试。');
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = '未能保存。请完成当前验证，并确认系统支持所选解锁方式。');
+      if (mounted) setState(() => _error = '保存失败，请稍后重试。');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

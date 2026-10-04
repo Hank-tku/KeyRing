@@ -7,6 +7,7 @@ import 'package:key_ring/services/workspace_access_service.dart';
 class MemoryCredentials implements WorkspaceCredentialStore {
   final Map<String, String> records = {};
   Completer<void>? readGate;
+  bool dropWrites = false;
   @override
   Future<String?> read(String id) async {
     await readGate?.future;
@@ -15,7 +16,7 @@ class MemoryCredentials implements WorkspaceCredentialStore {
 
   @override
   Future<void> write(String id, String value) async {
-    records[id] = value;
+    if (!dropWrites) records[id] = value;
   }
 
   @override
@@ -33,6 +34,7 @@ void main() {
   bool systemResult = true;
   int systemCalls = 0;
   Completer<bool>? systemGate;
+  bool failNextPersist = false;
   setUp(() {
     AppLockState.markUnlocked();
     store = MemoryCredentials();
@@ -40,6 +42,7 @@ void main() {
     systemResult = true;
     systemCalls = 0;
     systemGate = null;
+    failNextPersist = false;
     now = DateTime.utc(2026);
     access = WorkspaceAccessService(
       store: store,
@@ -55,11 +58,95 @@ void main() {
         } else {
           flags.remove(id);
         }
+        if (failNextPersist) {
+          failNextPersist = false;
+          throw StateError('Synthetic failure after the DB flag was written');
+        }
       },
     );
     access.initialize(flags);
   });
   tearDown(() => access.dispose());
+
+  test('initial persistence failure restores the unprotected mode', () async {
+    failNextPersist = true;
+    await expectLater(access.setPassword('work', 'secret'), throwsStateError);
+    expect(access.modeFor('work'), WorkspaceUnlockMode.none);
+    expect(flags, isEmpty);
+    expect(store.records, isEmpty);
+    access.initialize(flags);
+    await access.loadModes();
+    expect(access.modeFor('work'), WorkspaceUnlockMode.none);
+  });
+  test(
+    'failed password change restores the original verifier and mode',
+    () async {
+      await access.setPassword('work', 'original');
+      failNextPersist = true;
+      await expectLater(
+        access.setPassword('work', 'replacement', oldPassword: 'original'),
+        throwsStateError,
+      );
+      expect(flags, {'work'});
+      expect(await access.verify('work', 'replacement'), false);
+      expect(await access.verify('work', 'original'), true);
+      access.initialize(flags);
+      await access.loadModes();
+      expect(await access.verify('work', 'original'), true);
+    },
+  );
+  test(
+    'failed mode switch restores the prior system or password mode',
+    () async {
+      await access.setSystemUnlock('work');
+      failNextPersist = true;
+      await expectLater(
+        access.setPassword('work', 'newpass'),
+        throwsStateError,
+      );
+      access.initialize(flags);
+      await access.loadModes();
+      expect(access.modeFor('work'), WorkspaceUnlockMode.system);
+      expect(await access.verifySystem('work'), true);
+      await access.setPassword('work', 'secret');
+      failNextPersist = true;
+      await expectLater(
+        access.setSystemUnlock('work', oldPassword: 'secret'),
+        throwsStateError,
+      );
+      expect(access.modeFor('work'), WorkspaceUnlockMode.password);
+      expect(await access.verify('work', 'secret'), true);
+    },
+  );
+  test('failed removal restores the persistent protection flag', () async {
+    await access.setPassword('work', 'secret');
+    failNextPersist = true;
+    await expectLater(
+      access.removePassword('work', 'secret'),
+      throwsStateError,
+    );
+    expect(flags, {'work'});
+    expect(access.canAccess('work'), false);
+    access.initialize(flags);
+    expect(await access.verify('work', 'secret'), true);
+  });
+  test('silently discarded writes are not reported as saved', () async {
+    store.dropWrites = true;
+    await expectLater(access.setPassword('work', 'secret'), throwsStateError);
+    expect(flags, isEmpty);
+    expect(access.modeFor('work'), WorkspaceUnlockMode.none);
+  });
+  test('locking while loading the previous credential cancels setup', () async {
+    store.readGate = Completer<void>();
+    final pending = access.setSystemUnlock('work');
+    final rejected = expectLater(pending, throwsStateError);
+    await Future<void>.delayed(Duration.zero);
+    AppLockState.markLocked();
+    store.readGate!.complete();
+    await rejected;
+    expect(store.records, isEmpty);
+    expect(flags, isEmpty);
+  });
 
   test(
     'setup stores salted verifier, enters locked, survives restart',

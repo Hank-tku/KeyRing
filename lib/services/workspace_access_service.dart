@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'app_lock_state.dart';
@@ -18,14 +19,64 @@ abstract class WorkspaceCredentialStore {
 
 class SecureWorkspaceCredentialStore implements WorkspaceCredentialStore {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  static const _loginKeychain = MacOsOptions(useDataProtectionKeyChain: false);
+  bool get _isMacOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   String _key(String id) => 'workspace_password_v1_$id';
+
+  // Ad-hoc macOS builds have no provisioned access group for the data
+  // protection keychain. The login keychain still provides OS-protected
+  // storage. Only the missing-entitlement error permits this fallback.
+  bool _missingEntitlement(PlatformException error) =>
+      error.details == -34018 || error.code == '-34018';
+
+  Future<String?> _readDataProtection(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } on PlatformException catch (error) {
+      if (!_missingEntitlement(error)) rethrow;
+      return null;
+    }
+  }
+
   @override
-  Future<String?> read(String id) => _storage.read(key: _key(id));
+  Future<String?> read(String id) async {
+    final key = _key(id);
+    if (!_isMacOS) return _storage.read(key: key);
+    // Preserve credentials written by provisioned/signed older builds.
+    return await _readDataProtection(key) ??
+        await _storage.read(key: key, mOptions: _loginKeychain);
+  }
+
   @override
-  Future<void> write(String id, String value) =>
-      _storage.write(key: _key(id), value: value);
+  Future<void> write(String id, String value) async {
+    final key = _key(id);
+    if (!_isMacOS) return _storage.write(key: key, value: value);
+    final existing = await _readDataProtection(key);
+    if (existing == null &&
+        await _storage.read(key: key, mOptions: _loginKeychain) != null) {
+      // Keep using the backend that already owns this credential.
+      await _storage.write(key: key, value: value, mOptions: _loginKeychain);
+      return;
+    }
+    try {
+      await _storage.write(key: key, value: value);
+    } on PlatformException catch (error) {
+      if (existing != null || !_missingEntitlement(error)) rethrow;
+      await _storage.write(key: key, value: value, mOptions: _loginKeychain);
+    }
+  }
+
   @override
-  Future<void> delete(String id) => _storage.delete(key: _key(id));
+  Future<void> delete(String id) async {
+    final key = _key(id);
+    if (!_isMacOS) return _storage.delete(key: key);
+    try {
+      await _storage.delete(key: key);
+    } on PlatformException catch (error) {
+      if (!_missingEntitlement(error)) rethrow;
+    }
+    await _storage.delete(key: key, mOptions: _loginKeychain);
+  }
 }
 
 Future<List<int>> _derive(Map<String, dynamic> args) async {
@@ -237,11 +288,11 @@ class WorkspaceAccessService extends ChangeNotifier {
       if (generation != _generation || AppLockState.isLocked) {
         throw StateError('验证已失效');
       }
-      await _store.write(id, jsonEncode({'version': 1, 'mode': 'system'}));
-      _protected.add(id);
-      _systemProtected.add(id);
-      lock(id);
-      await persistProtection(id, true);
+      await _saveCredential(
+        id,
+        jsonEncode({'version': 1, 'mode': 'system'}),
+        WorkspaceUnlockMode.system,
+      );
     } finally {
       _busy.remove(id);
     }
@@ -269,7 +320,7 @@ class WorkspaceAccessService extends ChangeNotifier {
       if (generation != _generation || AppLockState.isLocked) {
         throw StateError('应用已锁定，请重新操作');
       }
-      await _store.write(
+      await _saveCredential(
         id,
         jsonEncode({
           'version': 1,
@@ -278,15 +329,63 @@ class WorkspaceAccessService extends ChangeNotifier {
           'salt': base64Encode(salt),
           'hash': base64Encode(hash),
         }),
+        WorkspaceUnlockMode.password,
       );
-      // Set the in-memory gate before awaiting the native persistent gate.
-      _protected.add(id);
-      _systemProtected.remove(id);
-      lock(id);
-      await persistProtection(id, true);
     } finally {
       _busy.remove(id);
     }
+  }
+
+  Future<void> _saveCredential(
+    String id,
+    String value,
+    WorkspaceUnlockMode mode,
+  ) async {
+    final generation = _generation;
+    final previous = await _store.read(id);
+    if (generation != _generation || AppLockState.isLocked) {
+      throw StateError('验证已失效，请重新操作');
+    }
+    final wasProtected = isProtected(id);
+    final wasSystem = _systemProtected.contains(id);
+    // Revoke access while the two stores are being updated.
+    _protected.add(id);
+    lock(id);
+    try {
+      await _store.write(id, value);
+      if (await _store.read(id) != value) {
+        throw StateError('验证设置未能写入系统安全存储');
+      }
+      await persistProtection(id, true);
+    } catch (_) {
+      // A failed DB/native refresh must not silently change the old password.
+      // Restore both stores before publishing the previous policy again.
+      try {
+        if (previous == null) {
+          await _store.delete(id);
+        } else {
+          await _store.write(id, previous);
+        }
+        await persistProtection(id, wasProtected);
+      } catch (_) {
+        // Keep the in-memory gate closed if restoring persistent state fails.
+        throw StateError('安全存储暂不可用，工作区保持锁定。请稍后重试。');
+      }
+      if (!wasProtected) _protected.remove(id);
+      if (wasSystem) {
+        _systemProtected.add(id);
+      } else {
+        _systemProtected.remove(id);
+      }
+      lock(id);
+      throw StateError('未能保存验证设置，原设置已恢复。请稍后重试。');
+    }
+    if (mode == WorkspaceUnlockMode.system) {
+      _systemProtected.add(id);
+    } else {
+      _systemProtected.remove(id);
+    }
+    lock(id);
   }
 
   Future<void> removePassword(String id, String oldPassword) async {
@@ -297,7 +396,20 @@ class WorkspaceAccessService extends ChangeNotifier {
       if (generation != _generation || AppLockState.isLocked) {
         throw StateError('应用已锁定，请重新操作');
       }
-      await persistProtection(id, false);
+      try {
+        await persistProtection(id, false);
+      } catch (_) {
+        // persistProtection may have committed its DB flag before a native
+        // autofill refresh failed. Restore protection before reporting failure.
+        try {
+          await persistProtection(id, true);
+        } catch (_) {
+          lock(id);
+          throw StateError('安全存储暂不可用，工作区保持锁定。请稍后重试。');
+        }
+        lock(id);
+        throw StateError('未能关闭验证，原设置已恢复。请稍后重试。');
+      }
       _protected.remove(id);
       _systemProtected.remove(id);
       lock(id);
