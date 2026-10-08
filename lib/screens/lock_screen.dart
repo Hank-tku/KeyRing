@@ -31,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isCheckingBiometrics = true;
   bool _canUseFingerprint = false;
   bool _autoAuthTried = false;
+  bool _authenticating = false;
 
   // 失败计数与冷却（缓解暴力重试）。
   int _failCount = 0;
@@ -124,7 +125,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _authenticateWithFingerprint() async {
-    if (_coolingDown) return;
+    if (_coolingDown || _authenticating) return;
+    setState(() => _authenticating = true);
     try {
       final bool authenticated = await _authService
           .authenticateWithBiometrics();
@@ -135,17 +137,21 @@ class _LoginScreenState extends State<LoginScreen> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('认证出错: $e')));
+    } finally {
+      if (mounted) setState(() => _authenticating = false);
     }
   }
 
-  void _authenticateWithPasscode() {
-    if (_coolingDown) return;
-    Navigator.of(context).push(
+  Future<void> _authenticateWithPasscode() async {
+    if (_coolingDown || _authenticating) return;
+    setState(() => _authenticating = true);
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (BuildContext context) =>
             PasscodeScreen(onCorrect: widget.onUnlocked),
       ),
     );
+    if (mounted) setState(() => _authenticating = false);
   }
 
   @override
@@ -232,8 +238,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildUnlockButtons() {
-    final bool disabled = _coolingDown;
-    final String? cooldownHint = disabled ? '($_cooldownSeconds 秒后可重试)' : null;
+    final bool disabled = _coolingDown || _authenticating;
+    final String? cooldownHint = _coolingDown
+        ? '($_cooldownSeconds 秒后可重试)'
+        : null;
 
     return Column(
       children: <Widget>[

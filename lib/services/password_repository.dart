@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'workspace_access_service.dart';
+import 'app_lock_state.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart'
@@ -65,6 +66,10 @@ class PasswordRepository {
   final String? _dbPathOverride;
 
   Database? _db;
+  String _selectedWorkspaceId = Workspace.defaultId;
+
+  /// Last successful selection on this device; this is not an access grant.
+  String get selectedWorkspaceId => _selectedWorkspaceId;
   final ValueNotifier<List<PasswordItem>> itemsNotifier =
       ValueNotifier<List<PasswordItem>>(<PasswordItem>[]);
   final ValueNotifier<List<Workspace>> workspacesNotifier =
@@ -85,6 +90,19 @@ class PasswordRepository {
         if (oldVersion < 3) await _createAccessTable(db);
       },
     );
+    // Local UI preferences are additive and compatible with existing v3 vaults.
+    // They are not part of the workspace sync/export payloads.
+    await _db!.execute(
+      'CREATE TABLE IF NOT EXISTS local_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
+    final selection = await _db!.query(
+      'local_preferences',
+      where: 'key = ?',
+      whereArgs: ['selectedWorkspaceId'],
+    );
+    _selectedWorkspaceId = selection.isEmpty
+        ? Workspace.defaultId
+        : selection.first['value'] as String;
     await _ensureDefaultWorkspace();
     final locks = await _db!.query('local_workspace_locks');
     access.initialize(locks.map((row) => row['workspaceId'] as String));
@@ -234,7 +252,32 @@ class PasswordRepository {
       _workspaceTable,
       orderBy: 'sortWeight ASC, createdAt ASC',
     );
-    workspacesNotifier.value = rows.map(Workspace.fromMap).toList();
+    final workspaces = rows.map(Workspace.fromMap).toList();
+    if (!workspaces.any((w) => w.id == _selectedWorkspaceId)) {
+      await _saveWorkspaceSelection(
+        workspaces.any((w) => w.id == Workspace.defaultId)
+            ? Workspace.defaultId
+            : workspaces.firstOrNull?.id ?? Workspace.defaultId,
+      );
+    }
+    workspacesNotifier.value = workspaces;
+  }
+
+  Future<void> _saveWorkspaceSelection(String id) async {
+    await _db!.insert('local_preferences', {
+      'key': 'selectedWorkspaceId',
+      'value': id,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    _selectedWorkspaceId = id;
+  }
+
+  Future<void> selectWorkspace(String id) async {
+    if (AppLockState.isLocked ||
+        !access.canAccess(id) ||
+        !workspacesNotifier.value.any((w) => w.id == id)) {
+      throw StateError('请先解锁工作区');
+    }
+    await _saveWorkspaceSelection(id);
   }
 
   Future<void> _reloadGroups() async {

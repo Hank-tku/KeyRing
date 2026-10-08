@@ -4,17 +4,37 @@ import '../../services/app_lock_state.dart';
 import '../../services/password_repository.dart';
 import '../../services/workspace_access_service.dart';
 
+final _pendingAuthorizations = Expando<Map<String, Future<bool>>>();
+
 Future<bool> authorizeWorkspace(
   BuildContext context,
   PasswordRepository repository,
-  String id, {
-  bool force = false,
-}) async {
+  String id,
+) async {
   if (AppLockState.isLocked) return false;
   if (!repository.workspacesNotifier.value.any((w) => w.id == id)) return false;
-  if (repository.access.canAccess(id) && !force) return true;
+  if (repository.access.canAccess(id)) return true;
   if (!repository.access.isProtected(id)) return true;
-  if (force) repository.access.lock(id);
+  // Repeated clicks share one prompt instead of stacking password dialogs.
+  final pending = _pendingAuthorizations[repository] ??= {};
+  final result = await (pending[id] ??= _requestAuthorization(
+    context,
+    repository,
+    id,
+  ).whenComplete(() {
+    pending.remove(id);
+  }));
+  return result &&
+      context.mounted &&
+      !AppLockState.isLocked &&
+      repository.access.canAccess(id);
+}
+
+Future<bool> _requestAuthorization(
+  BuildContext context,
+  PasswordRepository repository,
+  String id,
+) async {
   if (repository.access.modeFor(id) == WorkspaceUnlockMode.system) {
     final ok = await repository.access.verifySystem(
       id,

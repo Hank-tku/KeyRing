@@ -180,16 +180,64 @@ void main() {
       expect(await access.verify('work', 'secret'), true);
     },
   );
-  test('switch-away and application locking revoke authorization', () async {
-    await access.setPassword('work', 'secret');
-    await access.verify('work', 'secret');
-    access.lock('work');
-    expect(access.canAccess('work'), false);
-    await access.verify('work', 'secret');
-    AppLockState.markLocked();
-    expect(access.canAccess('work'), false);
-    expect(await access.verify('work', 'secret'), false);
-  });
+  test(
+    'explicit workspace lock and application locking revoke authorization',
+    () async {
+      await access.setPassword('work', 'secret');
+      await access.verify('work', 'secret');
+      access.lock('work');
+      expect(access.canAccess('work'), false);
+      await access.verify('work', 'secret');
+      AppLockState.markLocked();
+      expect(access.canAccess('work'), false);
+      expect(await access.verify('work', 'secret'), false);
+    },
+  );
+  test(
+    'application system authentication grants only system workspaces',
+    () async {
+      await access.setSystemUnlock('work');
+      await access.setSystemUnlock('other-system');
+      await access.setPassword('private', 'secret');
+      AppLockState.markLocked();
+      expect(access.canAccess('work'), false);
+      final callsBeforeUnlock = systemCalls;
+      access.completeSystemAppUnlock();
+      expect(AppLockState.isLocked, false);
+      expect(access.canAccess('work'), true);
+      expect(access.canAccess('other-system'), true);
+      expect(access.canAccess('private'), false);
+      expect(systemCalls, callsBeforeUnlock);
+      access.lock('work');
+      expect(access.canAccess('work'), false);
+      expect(access.canAccess('other-system'), true);
+      AppLockState.markLocked();
+      expect(access.canAccess('other-system'), false);
+      // A plain unlock without a new OS proof cannot resurrect session grants.
+      AppLockState.markUnlocked();
+      expect(access.canAccess('other-system'), false);
+    },
+  );
+  test(
+    'cached system access does not bypass verification when changing policy',
+    () async {
+      await access.setSystemUnlock('work');
+      access.completeSystemAppUnlock();
+      systemResult = false;
+      await expectLater(
+        access.setPassword('work', 'new-secret'),
+        throwsStateError,
+      );
+      expect(access.modeFor('work'), WorkspaceUnlockMode.system);
+      systemResult = true;
+      await access.setPassword('work', 'new-secret');
+      expect(access.canAccess('work'), false);
+      expect(await access.verify('work', 'new-secret'), true);
+      access.initialize(flags);
+      await access.loadModes();
+      expect(access.canAccess('work'), false);
+    },
+  );
   test('late verification cannot unlock after application lock', () async {
     await access.setPassword('work', 'secret');
     store.readGate = Completer<void>();

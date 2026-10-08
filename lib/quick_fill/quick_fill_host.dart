@@ -159,7 +159,7 @@ class QuickFillHost {
               session == _session &&
               generation == repository.access.generation &&
               _visible) {
-            AppLockState.markUnlocked();
+            repository.access.completeSystemAppUnlock();
           }
           if (_visible) await _showPanel();
           return !AppLockState.isLocked;

@@ -333,8 +333,7 @@ class _KeyRingAppState extends State<KeyRingApp>
           : LoginScreen(
               autoAuthenticate: !_isDesktop,
               onUnlocked: () {
-                AppLockState.markUnlocked();
-                setState(() => _unlocked = true);
+                widget.repository.access.completeSystemAppUnlock();
               },
             ),
       // 定义命名路由表

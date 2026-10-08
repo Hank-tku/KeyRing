@@ -171,6 +171,16 @@ class WorkspaceAccessService extends ChangeNotifier {
     if (AppLockState.isLocked) lockAll();
   }
 
+  /// Only call after successful OS authentication at an application entry point.
+  /// Reuse that proof for existing system-protected workspaces in this session.
+  /// Custom passwords still require their own verification; nothing is persisted.
+  void completeSystemAppUnlock() {
+    if (!_ready) return;
+    AppLockState.markUnlocked();
+    _authorized.addAll(_systemProtected);
+    notifyListeners();
+  }
+
   void lockAll() {
     _generation++;
     _authorized.clear();

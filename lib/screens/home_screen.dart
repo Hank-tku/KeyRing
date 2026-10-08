@@ -62,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Workspace> _workspaces = <Workspace>[];
   List<ItemGroup> _groups = <ItemGroup>[];
   String _selectedWorkspaceId = Workspace.defaultId;
+  bool _switchingWorkspace = false;
   String? _selectedGroupId; // null = 全部分组
 
   // 同步状态
@@ -84,6 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _items = widget.repository.itemsNotifier.value;
     _workspaces = widget.repository.workspacesNotifier.value;
     _groups = widget.repository.groupsNotifier.value;
+    _selectedWorkspaceId = widget.repository.selectedWorkspaceId;
     _fixSelection();
     // Initialize LAN service but don't start it yet
     _lan = LanSyncService(repository: widget.repository);
@@ -1387,21 +1389,25 @@ class _HomeScreenState extends State<HomeScreen> {
           _manageWorkspaces();
           return;
         }
-        if (value == _selectedWorkspaceId) return;
-        if (!await authorizeWorkspace(
+        if (value == _selectedWorkspaceId || _switchingWorkspace) return;
+        _switchingWorkspace = true;
+        try {
+          if (!await _authorize(value) || !mounted) return;
+          await widget.repository.selectWorkspace(value);
+          if (!mounted || AppLockState.isLocked) return;
+          setState(() {
+            _selectedWorkspaceId = widget.repository.selectedWorkspaceId;
+            _selectedGroupId = null;
+          });
+        } catch (_) {
+          if (mounted && !AppLockState.isLocked) {
+            ScaffoldMessenger.of(
               context,
-              widget.repository,
-              value,
-              force: true,
-            ) ||
-            !mounted) {
-          return;
+            ).showSnackBar(const SnackBar(content: Text('未能切换工作区，请重试')));
+          }
+        } finally {
+          _switchingWorkspace = false;
         }
-        widget.repository.access.lock(_selectedWorkspaceId);
-        setState(() {
-          _selectedWorkspaceId = value;
-          _selectedGroupId = null;
-        });
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
         for (final Workspace w in _workspaces)
