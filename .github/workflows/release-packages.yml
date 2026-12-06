@@ -45,7 +45,7 @@ jobs:
           test -s "docs/releases/$RELEASE_TAG.md"
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
-      - run: flutter test
+      - run: flutter test --exclude-tags macos-keychain
 
   windows:
     name: Windows zip
@@ -135,6 +135,8 @@ jobs:
           cache: true
       - run: flutter config --enable-macos-desktop
       - run: flutter pub get --enforce-lockfile
+      - name: Test macOS keychain behavior
+        run: flutter test --tags macos-keychain
       - run: flutter build macos --release --no-pub
       - name: Package macOS
         run: |
