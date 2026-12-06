@@ -15,6 +15,7 @@ if (preview) {
     if (!button) return;
 
     const workspace = button.dataset.workspace;
+    switcher.dataset.switcher = workspace;
     for (const option of buttons) {
       option.setAttribute('aria-pressed', String(option === button));
     }
