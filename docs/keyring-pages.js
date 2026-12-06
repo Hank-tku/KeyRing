@@ -26,3 +26,17 @@ if (preview) {
 
   switcher.hidden = false;
 }
+
+if ('IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+  const sections = document.querySelectorAll('.section-heading, .feature, .security-layout, .download-grid');
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+
+      target.classList.add('enter-view');
+      observer.unobserve(target);
+    }
+  }, { threshold: 0.12 });
+
+  for (const section of sections) observer.observe(section);
+}
