@@ -8,7 +8,7 @@
   <title>KeyRing · 本地密码管理器</title>
   <link rel="canonical" href="https://hank-tku.github.io/KeyRing/">
   <link rel="icon" href="keyring-icon.png" type="image/png">
-  <link rel="stylesheet" href="keyring-pages.css?v=3">
+  <link rel="stylesheet" href="keyring-pages.css?v=4">
 </head>
 <body>
   <a class="skip" href="#content">跳到正文</a>
@@ -56,17 +56,20 @@
         <article class="feature">
           <span class="feature-icon icon-device" aria-hidden="true"></span>
           <h3>密码保存在本机</h3>
-          <p>无需注册账号。需要在设备间同步时，可以在同一局域网内配对。</p>
+          <p>账号、密码、网址和备注默认保存在使用 KeyRing 的设备上，打开应用无需注册云端账号。</p>
+          <p>要同步两台设备时，把它们连到同一局域网，在两端打开同步功能，再通过验证码确认配对。</p>
         </article>
         <article class="feature">
           <span class="feature-icon icon-folder" aria-hidden="true"></span>
           <h3>工作和个人分开</h3>
-          <p>切换工作区管理不同账号。为工作区设置系统验证或独立密码。</p>
+          <p>办公账号放在工作区，社交和购物账号放在个人区，也可以在每个区内用分组整理条目。</p>
+          <p>可为每个区设置系统验证或独立密码。切换到受保护的区时，按该区的设置重新验证。</p>
         </article>
         <article class="feature">
           <span class="feature-icon icon-shortcut" aria-hidden="true">⌘</span>
           <h3>登录时快速填充</h3>
-          <p>桌面快捷键呼出当前工作区。按回车填入主密码，也可以单独选择账号或附加密码。</p>
+          <p>先把光标放到目标输入框，再按桌面快捷键。面板只显示当前选中的区，可搜索账号或用方向键选择。</p>
+          <p>点击条目或按回车只填主密码。要填账号、密码2 等字段，直接点条目右侧对应的按钮。</p>
         </article>
       </div>
     </section>
@@ -101,15 +104,18 @@
             <a class="button" href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Windows-v0.1.7.zip" aria-label="下载 Windows ZIP">下载 ZIP <span aria-hidden="true">↓</span></a>
           </article>
           <article class="download-card">
-            <h3>Android</h3><p>大多数手机可使用 arm64-v8a</p>
+            <div class="download-card-heading">
+              <h3>Android</h3>
+              <details class="abi-menu">
+                <summary>其他架构</summary>
+                <div class="abi-links">
+                  <a href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Android-app-armeabi-v7a-release-v0.1.7.apk">armeabi-v7a</a>
+                  <a href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Android-app-x86_64-release-v0.1.7.apk">x86_64</a>
+                </div>
+              </details>
+            </div>
+            <p>大多数手机可使用 arm64-v8a</p>
             <a class="button" href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Android-app-arm64-v8a-release-v0.1.7.apk" aria-label="下载 Android arm64-v8a APK">下载 APK <span aria-hidden="true">↓</span></a>
-            <details>
-              <summary>其他架构</summary>
-              <div class="abi-links">
-                <a href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Android-app-armeabi-v7a-release-v0.1.7.apk">armeabi-v7a</a>
-                <a href="https://github.com/Hank-tku/KeyRing/releases/download/v0.1.7/KeyRing-Android-app-x86_64-release-v0.1.7.apk">x86_64</a>
-              </div>
-            </details>
           </article>
           <article class="download-card">
             <h3>iOS</h3><p>未签名构建 · 需自行签名安装</p>
