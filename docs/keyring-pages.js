@@ -29,7 +29,7 @@ if (preview) {
 }
 
 if ('IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-  const sections = document.querySelectorAll('.section-heading, .feature, .security-layout, .download-grid');
+  const sections = document.querySelectorAll('.section-heading, .feature, .sync-layout, .sync-scope, .security-note, .security-grid, .download-grid');
   const observer = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
       if (!isIntersecting) continue;

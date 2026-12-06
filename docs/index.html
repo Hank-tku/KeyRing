@@ -8,8 +8,8 @@
   <title>KeyRing · 本地密码管理器</title>
   <link rel="canonical" href="https://hank-tku.github.io/KeyRing/">
   <link rel="icon" href="keyring-icon.png" type="image/png">
-  <link rel="stylesheet" href="keyring-pages.css?v=7">
-  <script src="keyring-pages.js?v=7" defer></script>
+  <link rel="stylesheet" href="keyring-pages.css?v=8">
+  <script src="keyring-pages.js?v=8" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">跳到正文</a>
@@ -18,9 +18,10 @@
       <a class="brand" href="./"><img src="keyring-icon.png" alt="" width="34" height="34">KeyRing</a>
       <nav aria-label="主导航">
         <a href="#features">功能</a>
+        <a href="#sync">同步</a>
         <a href="#security">安全</a>
         <a href="#download">下载</a>
-        <a href="https://github.com/Hank-tku/KeyRing">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="nav-source" href="https://github.com/Hank-tku/KeyRing">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
   </header>
@@ -30,7 +31,7 @@
       <div class="shell hero">
         <div class="hero-copy">
           <h1 id="hero-title">本地密码管理<span>工作与个人分开</span></h1>
-          <p class="lead">KeyRing 是一款开源密码管理器。账号和密码默认保存在你的设备上，登录时可用快捷键填入所需字段。</p>
+          <p class="lead">开源密码管理器，无需注册。密码保存在本机，可在同一局域网内双向同步。登录时，用快捷键填入所需字段。</p>
           <div class="hero-actions">
             <a class="button primary" href="#download">下载 KeyRing <span aria-hidden="true">↓</span></a>
             <a class="release-link" href="https://github.com/Hank-tku/KeyRing/releases/tag/v0.1.7">v0.1.7 更新说明 <span aria-hidden="true">↗</span></a>
@@ -74,13 +75,30 @@
     </section>
 
     <section class="shell features" id="features" aria-labelledby="features-title">
-      <div class="section-heading"><h2 id="features-title">从整理到登录</h2></div>
+      <div class="section-heading"><h2 id="features-title">主要功能</h2></div>
       <div class="feature-list">
         <article class="feature">
           <div class="feature-copy">
-            <h3>从 Chrome 导入，<br class="feature-break">在本机接着用</h3>
-            <p>用 Chrome 导出的 CSV 批量导入账号、密码、网址和备注。确认前先看新增、重复和冲突条目。</p>
-            <p>两台设备需要同步时，在同一局域网打开 KeyRing，通过验证码配对。</p>
+            <h3>账号管理与密码生成</h3>
+            <p>一条记录可以保存用户名、主密码、网址和备注，也能添加带名称的附加密码，例如交易密码或备用密码。</p>
+            <p>新增或编辑条目时可生成包含大小写字母、数字和符号的随机密码。标记为「常用」后，可以从首页快速找到这条记录。</p>
+          </div>
+          <div class="feature-surface">
+            <div class="surface-label">账号条目示例</div>
+            <dl class="record-example">
+              <div><dt>账号名</dt><dd>办公邮箱</dd></div>
+              <div><dt>用户名</dt><dd>work@example.com</dd></div>
+              <div><dt>密码</dt><dd>••••••••••••</dd></div>
+              <div><dt>备注</dt><dd>工作邮箱的登录与恢复说明</dd></div>
+            </dl>
+          </div>
+        </article>
+
+        <article class="feature">
+          <div class="feature-copy">
+            <h3>从 Chrome 导入密码</h3>
+            <p>在 Chrome 密码管理器导出 CSV，再用 KeyRing 的导入菜单批量导入账号、密码、网址和备注。预览会列出新增、重复和冲突条目，确认后写入当前工作区。</p>
+            <p>遇到冲突时默认保留 KeyRing 里的记录，也可选择用 CSV 的内容更新。导入完成后请妥善处理含有明文密码的 CSV 文件。</p>
           </div>
           <div class="feature-surface import-preview" aria-label="Chrome 密码导入流程">
             <div class="surface-label">Chrome 密码导入</div>
@@ -94,9 +112,9 @@
 
         <article class="feature">
           <div class="feature-copy">
-            <h3>给工作和个人账号<br class="feature-break">各建一个区</h3>
-            <p>办公账号和私人账号各自整理。区内可继续分组，也可以为条目保存多个独立密码字段。</p>
-            <p>可为工作区配置系统验证或独立密码。每次进入受保护的区时，按它的设置重新验证。</p>
+            <h3>工作区和分组</h3>
+            <p>把办公和个人账号放在不同区。每个区还可以按项目或用途分组，例如在工作区分别管理邮箱、代码仓库和内部系统。</p>
+            <p>在「管理工作区 → 访问验证」设置系统验证或独立密码。每次切入受保护的区都需要重新验证，取消或验证失败会留在原来的区。</p>
           </div>
           <div class="feature-surface area-preview" aria-label="工作和个人工作区示例">
             <div><span class="area-mark" aria-hidden="true">工</span><div><strong>工作</strong><span>办公邮箱、代码仓库</span></div><small>独立密码</small></div>
@@ -106,9 +124,10 @@
 
         <article class="feature">
           <div class="feature-copy">
-            <h3>在登录框里，<br class="feature-break">只填你需要的字段</h3>
-            <p>把光标放进目标输入框后，用全局快捷键打开面板。可在当前选中的区内搜索账号，或用方向键选择。</p>
-            <p>按回车或点击条目默认填主密码。点条目右侧的「账号」「密码」或「密码2」，可单独填入对应字段。</p>
+            <h3>macOS 快速填充</h3>
+            <p>先把光标放进目标输入框，再按 <kbd>⌘ ⇧ Space</kbd>。面板只列出当前选中的区，可搜索账号或用方向键选择。</p>
+            <p>按回车或点击条目填入主密码。需要填用户名或附加密码时，直接点条目右侧对应的按钮。</p>
+            <p>关闭主窗口后，KeyRing 默认保留在菜单栏，仍可用快捷键呼出面板。系统提示需要权限时，可从面板打开辅助功能设置。</p>
           </div>
           <div class="feature-surface field-preview">
             <div class="surface-label">macOS 快速填充</div>
@@ -119,16 +138,69 @@
       </div>
     </section>
 
+    <section class="sync" id="sync" aria-labelledby="sync-title">
+      <div class="shell">
+        <div class="section-heading">
+          <div>
+            <h2 id="sync-title">局域网同步</h2>
+            <p>两台设备连接同一个 Wi-Fi 或局域网后，可手动发起双向同步。数据在两台设备之间传输，无需登录云服务。</p>
+          </div>
+        </div>
+        <p class="sync-note">v0.1.7 的局域网传输未加密。请只在可信的私人网络上同步。<a href="#security">查看数据存储与加密说明</a></p>
+        <div class="sync-layout">
+          <div>
+            <h3>怎样配对和同步</h3>
+            <ol class="sync-steps">
+              <li>在两台设备上打开并解锁 KeyRing。确认它们连接到了同一个可信网络。</li>
+              <li>在两端进入「局域网同步」，按提示解锁受保护的工作区。</li>
+              <li>核对对方设备名称，填写另一台设备上显示的六位验证码。验证通过后，两端开始交换数据。</li>
+            </ol>
+            <p>找不到对方时，检查两端是否在同一局域网并保持同步界面开启。验证码超时或同步中止后，可以重新发起同步。</p>
+          </div>
+          <div>
+            <h3>两台设备的数据怎么合并</h3>
+            <p>KeyRing 按记录 ID 匹配条目。新增条目会补到另一台设备，两端都有同一条记录时，保留更新时间较晚的版本。</p>
+            <p>兼容版本会按工作区设定的范围同步分组、附加密码，以及密码条目和工作区的删除。旧版可能只同步基本条目，遇到兼容提示时可先将两端升级到同一版本。</p>
+          </div>
+        </div>
+        <div class="sync-scope">
+          <h3>每个工作区可单独设置同步范围</h3>
+          <dl class="sync-policies">
+            <div><dt>全设备同步</dt><dd>与参与本次同步的设备交换该区数据。</dd></div>
+            <div><dt>仅移动端</dt><dd>在手机和平板等移动设备之间同步。</dd></div>
+            <div><dt>仅本机</dt><dd>该区数据留在当前设备，不参与局域网同步。</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
     <section class="security" id="security" aria-labelledby="security-title">
-      <div class="shell security-layout">
-        <div class="security-intro">
-          <h2 id="security-title">数据与安全</h2>
-          <p>KeyRing 无需云端账号。打开应用时使用系统身份验证，退到后台满两分钟会自动锁定。</p>
+      <div class="shell">
+        <div class="section-heading">
+          <h2 id="security-title">数据存储与加密</h2>
           <a href="https://github.com/Hank-tku/KeyRing#数据安全说明">查看数据安全说明 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="security-note">
           <h3>本地数据库未加密</h3>
-          <p>应用锁和工作区验证限制应用内访问。能读取设备文件的人仍可能读取密码数据。请使用系统磁盘加密，并妥善保管备份和导出文件。</p>
+          <p>v0.1.7 把账号、密码、备注和附加密码保存在本机 SQLite 数据库中。应用锁和工作区验证保护的是 KeyRing 内的访问。能读取数据库文件的人仍可能看到其中的密码，请使用系统磁盘加密保护设备上的文件。</p>
+        </div>
+        <div class="security-grid">
+          <div>
+            <h3>应用解锁与自动锁定</h3>
+            <p>打开应用时使用设备支持的系统身份验证，优先使用已录入的生物识别，也可使用系统密码。可从主界面立即锁定，应用退到后台满两分钟会自动锁定。</p>
+          </div>
+          <div>
+            <h3>工作区验证信息如何保存</h3>
+            <p>独立密码的加盐验证值保存在系统安全存储中，macOS 和 iOS 使用钥匙串。验证设置只在当前设备生效，换设备后可重新设置。</p>
+          </div>
+          <div>
+            <h3>同步传输与验证码</h3>
+            <p>六位验证码用于配对确认。当前版本没有为局域网传输启用加密，密码数据会通过未加密连接在设备间传输。请避开公共 Wi-Fi。</p>
+          </div>
+          <div>
+            <h3>导出备份与换机</h3>
+            <p>可以导出 JSON 备份，再导入到另一台设备。JSON 含明文密码，也包含「仅移动端」和「仅本机」的工作区。请将备份保存在可信的加密位置。</p>
+          </div>
         </div>
       </div>
     </section>
@@ -175,7 +247,10 @@
   <footer class="site-footer">
     <div class="shell footer">
       <a class="brand" href="./"><img src="keyring-icon.png" alt="" width="30" height="30">KeyRing</a>
-      <a href="https://github.com/Hank-tku/KeyRing/issues">问题反馈 <span aria-hidden="true">↗</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/Hank-tku/KeyRing">源代码 <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Hank-tku/KeyRing/issues">问题反馈 <span aria-hidden="true">↗</span></a>
+      </div>
     </div>
   </footer>
 </body>
