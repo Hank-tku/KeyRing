@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="KeyRing 是一款开源、本地优先的密码管理器。管理个人和工作账号，快速填充，并在局域网内同步。">
-  <meta name="theme-color" content="#f8f6fc">
+  <meta name="description" content="KeyRing 是一款开源、本地优先的密码管理器，支持工作区、快速填充和局域网同步。">
+  <meta name="theme-color" content="#160e23">
   <title>KeyRing · 本地密码管理器</title>
   <link rel="canonical" href="https://hank-tku.github.io/KeyRing/">
   <link rel="icon" href="keyring-icon.png" type="image/png">
-  <link rel="stylesheet" href="keyring-pages.css?v=4">
+  <link rel="stylesheet" href="keyring-pages.css?v=5">
+  <script src="keyring-pages.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">跳到正文</a>
@@ -19,71 +20,114 @@
         <a href="#features">功能</a>
         <a href="#security">安全</a>
         <a href="#download">下载</a>
-        <a class="source" href="https://github.com/Hank-tku/KeyRing">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Hank-tku/KeyRing">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
   </header>
 
   <main id="content">
-    <section class="shell hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="product-type">开源 · 本地密码管理器</p>
-        <h1 id="hero-title">密码，留在<br><span>自己手里。</span></h1>
-        <p class="lead">用 KeyRing 管理个人和工作账号。数据默认保存在你的设备上，打开应用时需要通过系统身份验证。</p>
-        <div class="hero-actions">
-          <a class="button primary" href="#download">下载 KeyRing <span aria-hidden="true">↓</span></a>
-          <a class="release-link" href="https://github.com/Hank-tku/KeyRing/releases/tag/v0.1.7">v0.1.7 更新说明 <span aria-hidden="true">↗</span></a>
-        </div>
-      </div>
-      <figure class="hero-preview">
-        <div class="preview-window" aria-hidden="true">
-          <div class="window-bar"><span class="window-lights"><i></i><i></i><i></i></span><span>KeyRing</span><kbd>⌘ ⇧ Space</kbd></div>
-          <div class="preview-content">
-            <div class="preview-title"><img src="keyring-icon.png" alt="" width="36" height="36"><div><strong>快速填充</strong><span>工作</span></div></div>
-            <div class="preview-search"><span class="magnifier"></span>在工作中搜索账号</div>
-            <div class="preview-row selected"><div><strong>代码仓库</strong><small>dev@example.com</small></div><div class="fill-actions"><span>账号</span><span class="password">密码</span></div></div>
-            <div class="preview-row"><div><strong>团队文档</strong><small>team@example.com</small></div><div class="fill-actions"><span>账号</span><span>密码</span></div></div>
-            <div class="preview-tip">↑↓ 选择 <span>·</span> ↵ 填密码 <span>·</span> Esc 关闭</div>
+    <section class="hero-stage" aria-labelledby="hero-title">
+      <div class="shell hero">
+        <div class="hero-copy">
+          <h1 id="hero-title">本地密码管理<span>工作与个人分开</span></h1>
+          <p class="lead">KeyRing 是一款开源密码管理器。账号和密码默认保存在你的设备上，登录时可用快捷键填入所需字段。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#download">下载 KeyRing <span aria-hidden="true">↓</span></a>
+            <a class="release-link" href="https://github.com/Hank-tku/KeyRing/releases/tag/v0.1.7">v0.1.7 更新说明 <span aria-hidden="true">↗</span></a>
           </div>
+          <p class="platform-summary">macOS <span>·</span> Windows <span>·</span> Android <span>·</span> iOS</p>
         </div>
-        <figcaption>macOS 快速填充示意</figcaption>
-      </figure>
+
+        <figure class="hero-preview" data-preview>
+          <div class="demo-window">
+            <div class="window-bar">
+              <span class="window-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span>KeyRing</span>
+              <span class="demo-label">界面演示</span>
+            </div>
+            <div class="demo-content">
+              <div class="demo-heading">
+                <div><h2>快速填充</h2><kbd>⌘ ⇧ Space</kbd></div>
+                <div class="workspace-control" data-switcher role="group" aria-label="切换演示工作区" hidden>
+                  <button type="button" data-workspace="work" aria-pressed="true">工作</button>
+                  <button type="button" data-workspace="personal" aria-pressed="false">个人</button>
+                </div>
+              </div>
+              <div class="demo-search"><span class="magnifier" aria-hidden="true"></span><span data-search>在工作区搜索账号</span></div>
+              <div class="demo-results" aria-live="polite">
+                <div data-panel="work">
+                  <div class="demo-row selected"><span class="account-mark" aria-hidden="true">邮</span><div class="demo-account"><strong>办公邮箱</strong><small>work@example.com</small></div><div class="fill-fields"><span>账号</span><span class="field-active">密码</span></div></div>
+                  <div class="demo-row"><span class="account-mark" aria-hidden="true">代</span><div class="demo-account"><strong>代码仓库</strong><small>dev@example.com</small></div><div class="fill-fields"><span>账号</span><span>密码</span></div></div>
+                </div>
+                <div data-panel="personal" hidden>
+                  <div class="demo-row selected"><span class="account-mark" aria-hidden="true">购</span><div class="demo-account"><strong>购物账号</strong><small>shop@example.com</small></div><div class="fill-fields"><span>账号</span><span class="field-active">密码</span></div></div>
+                  <div class="demo-row"><span class="account-mark" aria-hidden="true">记</span><div class="demo-account"><strong>个人笔记</strong><small>notes@example.com</small></div><div class="fill-fields"><span>账号</span><span>密码</span></div></div>
+                </div>
+              </div>
+              <div class="demo-keys"><span>↑↓ 选择</span><span>↵ 填主密码</span><span>Esc 关闭</span></div>
+            </div>
+          </div>
+          <figcaption>macOS 快速填充示意</figcaption>
+        </figure>
+      </div>
     </section>
 
     <section class="shell features" id="features" aria-labelledby="features-title">
-      <h2 id="features-title">KeyRing 能做什么</h2>
-      <div class="feature-grid">
+      <div class="section-heading"><h2 id="features-title">从整理到登录</h2></div>
+      <div class="feature-list">
         <article class="feature">
-          <span class="feature-icon icon-device" aria-hidden="true"></span>
-          <h3>密码保存在本机</h3>
-          <p>账号、密码、网址和备注默认保存在使用 KeyRing 的设备上，打开应用无需注册云端账号。</p>
-          <p>要同步两台设备时，把它们连到同一局域网，在两端打开同步功能，再通过验证码确认配对。</p>
+          <div class="feature-copy">
+            <h3>从 Chrome 导入，<br class="feature-break">在本机接着用</h3>
+            <p>用 Chrome 导出的 CSV 批量导入账号、密码、网址和备注。确认前先看新增、重复和冲突条目。</p>
+            <p>两台设备需要同步时，在同一局域网打开 KeyRing，通过验证码配对。</p>
+          </div>
+          <div class="feature-surface import-preview" aria-label="Chrome 密码导入流程">
+            <div class="surface-label">Chrome 密码导入</div>
+            <ol class="flow">
+              <li><span class="flow-mark" aria-hidden="true">↑</span><strong>选取 CSV</strong></li>
+              <li><span class="flow-mark" aria-hidden="true">≡</span><strong>检查条目</strong></li>
+              <li><span class="flow-mark" aria-hidden="true">✓</span><strong>确认导入</strong></li>
+            </ol>
+          </div>
         </article>
+
         <article class="feature">
-          <span class="feature-icon icon-folder" aria-hidden="true"></span>
-          <h3>工作和个人分开</h3>
-          <p>办公账号放在工作区，社交和购物账号放在个人区，也可以在每个区内用分组整理条目。</p>
-          <p>可为每个区设置系统验证或独立密码。切换到受保护的区时，按该区的设置重新验证。</p>
+          <div class="feature-copy">
+            <h3>给工作和个人账号<br class="feature-break">各建一个区</h3>
+            <p>办公账号和私人账号各自整理。区内可继续分组，也可以为条目保存多个独立密码字段。</p>
+            <p>可为工作区配置系统验证或独立密码。每次进入受保护的区时，按它的设置重新验证。</p>
+          </div>
+          <div class="feature-surface area-preview" aria-label="工作和个人工作区示例">
+            <div><span class="area-mark" aria-hidden="true">工</span><div><strong>工作</strong><span>办公邮箱、代码仓库</span></div><small>独立密码</small></div>
+            <div><span class="area-mark" aria-hidden="true">个</span><div><strong>个人</strong><span>购物、订阅服务</span></div><small>系统验证</small></div>
+          </div>
         </article>
+
         <article class="feature">
-          <span class="feature-icon icon-shortcut" aria-hidden="true">⌘</span>
-          <h3>登录时快速填充</h3>
-          <p>先把光标放到目标输入框，再按桌面快捷键。面板只显示当前选中的区，可搜索账号或用方向键选择。</p>
-          <p>点击条目或按回车只填主密码。要填账号、密码2 等字段，直接点条目右侧对应的按钮。</p>
+          <div class="feature-copy">
+            <h3>在登录框里，<br class="feature-break">只填你需要的字段</h3>
+            <p>把光标放进目标输入框后，用全局快捷键打开面板。可在当前选中的区内搜索账号，或用方向键选择。</p>
+            <p>按回车或点击条目默认填主密码。点条目右侧的「账号」「密码」或「密码2」，可单独填入对应字段。</p>
+          </div>
+          <div class="feature-surface field-preview">
+            <div class="surface-label">macOS 快速填充</div>
+            <div class="shortcut-preview"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>Space</kbd></div>
+            <div class="field-example"><span>账号</span><strong>密码 <kbd>↵</kbd></strong><span>密码2</span></div>
+          </div>
         </article>
       </div>
     </section>
 
-    <section class="shell security" id="security" aria-labelledby="security-title">
-      <div class="security-panel">
-        <div>
+    <section class="security" id="security" aria-labelledby="security-title">
+      <div class="shell security-layout">
+        <div class="security-intro">
           <h2 id="security-title">数据与安全</h2>
-          <p>KeyRing 无需云端账号。工作区可以单独设置验证，应用在后台满两分钟会自动锁定。</p>
+          <p>KeyRing 无需云端账号。打开应用时使用系统身份验证，退到后台满两分钟会自动锁定。</p>
+          <a href="https://github.com/Hank-tku/KeyRing#数据安全说明">查看数据安全说明 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="security-note">
           <h3>本地数据库未加密</h3>
-          <p>应用锁和工作区验证限制应用内的访问。能读取设备文件的人仍可能读取密码数据。请使用系统磁盘加密，并妥善保管备份和导出文件。</p>
-          <a href="https://github.com/Hank-tku/KeyRing#数据安全说明">了解数据存储与验证 <span aria-hidden="true">↗</span></a>
+          <p>应用锁和工作区验证限制应用内访问。能读取设备文件的人仍可能读取密码数据。请使用系统磁盘加密，并妥善保管备份和导出文件。</p>
         </div>
       </div>
     </section>
@@ -91,7 +135,7 @@
     <section class="downloads" id="download" aria-labelledby="download-title">
       <div class="shell">
         <div class="section-heading">
-          <div><h2 id="download-title">下载 KeyRing</h2><p>选择你的设备，获取 v0.1.7 安装包。</p></div>
+          <div><h2 id="download-title">下载 KeyRing</h2><p>为你的设备选择 v0.1.7 安装包。</p></div>
           <a href="https://github.com/Hank-tku/KeyRing/releases/tag/v0.1.7">查看全部发布文件 <span aria-hidden="true">↗</span></a>
         </div>
         <div class="download-grid">
@@ -127,9 +171,11 @@
     </section>
   </main>
 
-  <footer class="shell footer">
-    <a class="brand" href="./"><img src="keyring-icon.png" alt="" width="30" height="30">KeyRing</a>
-    <a href="https://github.com/Hank-tku/KeyRing/issues">问题反馈 <span aria-hidden="true">↗</span></a>
+  <footer class="site-footer">
+    <div class="shell footer">
+      <a class="brand" href="./"><img src="keyring-icon.png" alt="" width="30" height="30">KeyRing</a>
+      <a href="https://github.com/Hank-tku/KeyRing/issues">问题反馈 <span aria-hidden="true">↗</span></a>
+    </div>
   </footer>
 </body>
 </html>
