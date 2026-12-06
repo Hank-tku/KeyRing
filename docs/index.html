@@ -8,7 +8,7 @@
   <title>KeyRing · 本地密码管理器</title>
   <link rel="canonical" href="https://hank-tku.github.io/KeyRing/">
   <link rel="icon" href="keyring-icon.png" type="image/png">
-  <link rel="stylesheet" href="keyring-pages.css?v=2">
+  <link rel="stylesheet" href="keyring-pages.css?v=3">
 </head>
 <body>
   <a class="skip" href="#content">跳到正文</a>
@@ -17,6 +17,7 @@
       <a class="brand" href="./"><img src="keyring-icon.png" alt="" width="34" height="34">KeyRing</a>
       <nav aria-label="主导航">
         <a href="#features">功能</a>
+        <a href="#security">安全</a>
         <a href="#download">下载</a>
         <a class="source" href="https://github.com/Hank-tku/KeyRing">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
@@ -28,7 +29,7 @@
       <div class="hero-copy">
         <p class="product-type">开源 · 本地密码管理器</p>
         <h1 id="hero-title">密码，留在<br><span>自己手里。</span></h1>
-        <p class="lead">用 KeyRing 管理个人和工作账号。从导入到快速填充，密码默认保存在你的设备上。</p>
+        <p class="lead">用 KeyRing 管理个人和工作账号。数据默认保存在你的设备上，打开应用时需要通过系统身份验证。</p>
         <div class="hero-actions">
           <a class="button primary" href="#download">下载 KeyRing <span aria-hidden="true">↓</span></a>
           <a class="release-link" href="https://github.com/Hank-tku/KeyRing/releases/tag/v0.1.7">v0.1.7 更新说明 <span aria-hidden="true">↗</span></a>
@@ -67,6 +68,20 @@
           <h3>登录时快速填充</h3>
           <p>桌面快捷键呼出当前工作区。按回车填入主密码，也可以单独选择账号或附加密码。</p>
         </article>
+      </div>
+    </section>
+
+    <section class="shell security" id="security" aria-labelledby="security-title">
+      <div class="security-panel">
+        <div>
+          <h2 id="security-title">数据与安全</h2>
+          <p>KeyRing 无需云端账号。工作区可以单独设置验证，应用在后台满两分钟会自动锁定。</p>
+        </div>
+        <div class="security-note">
+          <h3>本地数据库未加密</h3>
+          <p>应用锁和工作区验证限制应用内的访问。能读取设备文件的人仍可能读取密码数据。请使用系统磁盘加密，并妥善保管备份和导出文件。</p>
+          <a href="https://github.com/Hank-tku/KeyRing#数据安全说明">了解数据存储与验证 <span aria-hidden="true">↗</span></a>
+        </div>
       </div>
     </section>
 

@@ -81,11 +81,19 @@ h2 { font-size: clamp(28px, 4vw, 45px); letter-spacing: -.06em; line-height: 1.2
 .icon-folder::after { content: ""; position: absolute; top: 8px; left: 8px; width: 8px; height: 4px; border: 2px solid; border-bottom: 0; border-radius: 2px 2px 0 0; }
 .icon-shortcut { font-size: 21px; font-weight: 700; }
 
+.security { padding-bottom: clamp(48px, 7vw, 80px); }
+.security-panel { display: grid; grid-template-columns: 1fr 1.1fr; align-items: start; gap: 26px; padding: clamp(20px, 4vw, 42px); background: #eee6fc; border: 1px solid #d2c3ec; border-radius: 18px; }
+.security-panel p { color: var(--secondary); font-size: 14px; line-height: 1.75; margin-top: 12px; }
+.security-note { background: var(--paper); border-left: 3px solid var(--accent); border-radius: 8px; padding: 16px 18px; }
+.security-note h3 { font-size: 17px; }
+.security-note p { margin-block: 7px 9px; }
+.security-note a { font-size: 13px; }
+
 .downloads { padding-block: clamp(48px, 7vw, 80px); background: #f0eafa; border-block: 1px solid var(--line); }
 .section-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px; }
 .section-heading p { margin-top: 12px; }
 .section-heading > a, .checksum { font-size: 14px; }
-.download-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 12px; margin-block: 25px 20px; }
+.download-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-block: 25px 20px; }
 .download-card { padding: 20px; }
 .download-card p { min-height: 3.5em; }
 .download-card .button { margin-top: 11px; }
@@ -102,11 +110,13 @@ summary { cursor: pointer; color: var(--accent); padding-block: 4px; }
   .hero { grid-template-columns: 1fr; gap: 32px; }
   .hero-preview { max-width: 540px; }
   .feature-grid { grid-template-columns: 1fr; }
+  .security-panel { grid-template-columns: 1fr; gap: 18px; }
 }
 @media (max-width: 460px) {
   .shell { width: calc(100% - 32px); }
   .masthead .brand { font-size: 18px; gap: 7px; }
   .masthead .brand img { width: 29px; height: 29px; }
+  nav { gap: 9px; font-size: 13px; }
   .hero-preview { padding: 15px 12px 10px; border-radius: 17px; }
   .download-grid { grid-template-columns: 1fr; }
   .download-card p { min-height: initial; }
