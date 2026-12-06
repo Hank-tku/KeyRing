@@ -83,10 +83,10 @@ void main() {
         (w) => w is TextField && w.controller?.text == ' secret ',
       );
       await tester.enterText(primary, ' updated ');
-      await tester.runAsync(() async {
-        await tester.tap(find.byTooltip('保存'));
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-      });
+      final save = tester.widget<IconButton>(
+        find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == '保存'),
+      );
+      await tester.runAsync(save.onPressed! as Future<void> Function());
       await tester.pumpAndSettle();
       expect(find.text('密码详情'), findsOneWidget);
       final updated = (await tester.runAsync(() => repo.getByIdAsync(item.id)))!;
