@@ -133,11 +133,6 @@ void main() {
         );
         await tester.tap(target);
         await tester.pumpAndSettle();
-        await tester.runAsync(() async {
-          // SQLite runs outside the widget test's fake clock.
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        });
-        await tester.pumpAndSettle();
       }
 
       Future<void> submitPassword(String password) async {
@@ -149,9 +144,6 @@ void main() {
           find.widgetWithText(FilledButton, '解锁'),
         );
         await tester.runAsync(unlock.onPressed! as Future<void> Function());
-        await tester.runAsync(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        });
         await tester.pumpAndSettle();
       }
 
@@ -162,22 +154,34 @@ void main() {
             ),
           )
           .initialValue!;
+
+      Future<void> expectSelection(String id) async {
+        // Let real SQLite work advance while pumping the resulting widget state.
+        final elapsed = Stopwatch()..start();
+        while (selected() != id &&
+            elapsed.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+        expect(repository.selectedWorkspaceId, id);
+        expect(selected(), id);
+      }
+
       await showHome();
       await choose('work');
       expect(find.text('本机工作区密码'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
       expect(selected(), Workspace.defaultId);
       expect(repository.selectedWorkspaceId, Workspace.defaultId);
       await choose('work');
       expect(find.byType(AlertDialog), findsOneWidget);
       await submitPassword('synthetic-password');
-      expect(selected(), 'work');
+      await expectSelection('work');
       await choose(Workspace.defaultId);
-      expect(selected(), Workspace.defaultId);
+      await expectSelection(Workspace.defaultId);
       expect(repository.access.canAccess('work'), true);
       await choose('work');
       expect(find.widgetWithText(TextField, '本机工作区密码'), findsOneWidget);
@@ -186,7 +190,7 @@ void main() {
       expect(repository.selectedWorkspaceId, Workspace.defaultId);
       await submitPassword('synthetic-password');
       expect(find.byType(AlertDialog), findsNothing);
-      expect(selected(), 'work');
+      await expectSelection('work');
       await tester.pumpWidget(const SizedBox.shrink());
       await showHome();
       expect(selected(), 'work');
