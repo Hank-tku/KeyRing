@@ -36,23 +36,30 @@ class QuickFillWindowApp extends StatelessWidget {
 }
 
 class _Entry {
-  const _Entry(this.id, this.title, this.username, this.url, this.workspace);
+  const _Entry(
+    this.id,
+    this.title,
+    this.username,
+    this.url,
+    this.hasPassword,
+    this.extraPasswords,
+  );
 
   factory _Entry.fromJson(Map<String, dynamic> json) => _Entry(
     json['id'] as String? ?? '',
     json['title'] as String? ?? '',
     json['username'] as String? ?? '',
     json['url'] as String? ?? '',
-    json['workspace'] as String? ?? '',
+    json['hasPassword'] == true,
+    Map<String, String>.from(json['extraPasswords'] as Map? ?? const {}),
   );
 
   final String id;
   final String title;
   final String username;
   final String url;
-
-  /// 所属工作区名（多个工作区时便于区分；桌面端只有全同步工作区）。
-  final String workspace;
+  final bool hasPassword;
+  final Map<String, String> extraPasswords;
 }
 
 class QuickFillWindowPage extends StatefulWidget {
@@ -64,20 +71,19 @@ class QuickFillWindowPage extends StatefulWidget {
 
 class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     with WidgetsBindingObserver {
+  static const double _entryHeight = 58;
   static const Duration _idleTimeout = Duration(seconds: 10);
 
-  /// 宿主 → 面板的命令通道（refresh/feedback/hide）。
-  ///
-  /// controller 通道（`mixin.one/window_controller/$windowId`）是
-  /// unidirectional 模式：整条通道只允许一个引擎注册 handler——宿主已注册
-  /// （用于接收 requestItems/fill），本引擎再注册会抛 CHANNEL_LIMIT_REACHED。
-  /// 所以宿主→面板方向必须走这条独立通道，由本引擎注册 handler。
+  /// 每个单向通道由接收端所在的引擎注册。
   static const WindowMethodChannel _cmdChannel = WindowMethodChannel(
     'keyring.quickfill/cmd',
     mode: ChannelMode.unidirectional,
   );
+  static const WindowMethodChannel _requestChannel = WindowMethodChannel(
+    'keyring.quickfill/requests',
+    mode: ChannelMode.unidirectional,
+  );
 
-  WindowController? _controller;
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
   late final FocusNode _searchFocus;
@@ -87,12 +93,14 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
   bool _locked = true;
   bool _authenticating = false;
   int _requestGeneration = 0;
-  List<Map<String, dynamic>> _lockedWorkspaces = [];
+  String? _workspaceName;
+  Map<String, dynamic>? _lockedWorkspace;
   static const _platformChannel = MethodChannel('keyring/quickfill_window');
   int _selectedIndex = 0;
 
   /// 底部提示行文案（填充失败原因等），null 时显示操作提示。
   String? _footerMessage;
+  bool _accessibilityRequired = false;
   Timer? _idleTimer;
   Timer? _footerTimer;
 
@@ -124,14 +132,6 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
   }
 
   Future<void> _boot() async {
-    try {
-      final WindowController controller =
-          await WindowController.fromCurrentEngine();
-      if (!mounted) return;
-      _controller = controller;
-    } catch (_) {
-      // 拿不到控制器（异常情况）：继续渲染空面板。
-    }
     // 注册宿主→面板命令通道。失败只损失 refresh/feedback 推送，
     // 不阻断条目拉取，更不能让异常中断 _boot（否则永远 loading）。
     try {
@@ -140,8 +140,19 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
       // 忽略。
     }
     await _fetchEntries();
-    if (mounted) _searchFocus.requestFocus();
+    await _focusSearch();
     _pokeIdleTimer();
+  }
+
+  Future<void> _focusSearch() async {
+    if (!mounted || _authenticating) return;
+    if (Platform.isMacOS && _searchFocus.hasFocus) {
+      // AppKit can change the native responder while Flutter still has focus.
+      // Reconnect the text input client now that the panel is visible.
+      _searchFocus.unfocus();
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (mounted && !_authenticating) _searchFocus.requestFocus();
   }
 
   /// 宿主 → 面板：refresh（每次呼起刷新条目）、feedback（填充失败原因）、hide。
@@ -149,25 +160,20 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     switch (call.method) {
       case 'refresh':
         // 每次呼起都是新会话：清掉上次的搜索词与选中项再拉取。
+        final args = call.arguments;
+        if (args is Map && args['clearFeedback'] == true) _setFooter(null);
         _searchCtrl.clear();
         await _fetchEntries();
-        if (mounted) _searchFocus.requestFocus();
+        unawaited(_focusSearch());
         _pokeIdleTimer();
         return null;
       case 'feedback':
-        final dynamic args = call.arguments;
-        String message = '填充失败';
-        if (args is Map) {
-          message = args['message'] as String? ?? message;
-        }
-        if (mounted) {
-          setState(() => _footerMessage = message);
-          _footerTimer?.cancel();
-          _footerTimer = Timer(const Duration(seconds: 4), () {
-            if (mounted) setState(() => _footerMessage = null);
-          });
-        }
-        _pokeIdleTimer();
+        final args = call.arguments;
+        _setFooter(
+          args is Map ? args['message'] as String? ?? '填充失败' : '填充失败',
+          accessibilityRequired:
+              args is Map && args['accessibilityRequired'] == true,
+        );
         return null;
       case 'hide':
         await _hide();
@@ -177,17 +183,43 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     }
   }
 
-  Future<void> _fetchEntries() async {
-    final generation = ++_requestGeneration;
-    if (mounted) {
-      setState(() {
-        _entries = [];
-        _lockedWorkspaces = [];
-        _loaded = false;
-      });
+  void _setFooter(String? message, {bool accessibilityRequired = false}) {
+    if (!mounted) return;
+    _footerTimer?.cancel();
+    setState(() {
+      _footerMessage = message;
+      _accessibilityRequired = accessibilityRequired;
+    });
+    if (message != null && !accessibilityRequired) {
+      _footerTimer = Timer(const Duration(seconds: 4), () => _setFooter(null));
     }
+    _pokeIdleTimer();
+  }
+
+  Future<void> _openAccessibilitySettings() async {
     try {
-      final raw = await _controller?.invokeMethod<String>('requestItems');
+      final opened = await _requestChannel.invokeMethod<bool>(
+        'openAccessibilitySettings',
+      );
+      if (opened == true) return;
+    } catch (_) {}
+    _setFooter(
+      '请手动打开「系统设置 → 隐私与安全性 → 辅助功能」并启用 KeyRing',
+      accessibilityRequired: true,
+    );
+  }
+
+  Future<void> _fetchEntries() async {
+    if (!mounted) return;
+    final generation = ++_requestGeneration;
+    setState(() {
+      _entries = [];
+      _workspaceName = null;
+      _lockedWorkspace = null;
+      _loaded = false;
+    });
+    try {
+      final raw = await _requestChannel.invokeMethod<String>('requestItems');
       if (!mounted || generation != _requestGeneration) return;
       if (raw == null) throw StateError('host unavailable');
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -197,10 +229,8 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
           for (final e in decoded['items'] as List)
             _Entry.fromJson(Map<String, dynamic>.from(e as Map)),
         ];
-        _lockedWorkspaces = [
-          for (final w in decoded['workspaces'] as List)
-            Map<String, dynamic>.from(w as Map),
-        ];
+        _workspaceName = decoded['workspaceName'] as String?;
+        _lockedWorkspace = decoded['lockedWorkspace'] as Map<String, dynamic>?;
         _loaded = true;
         _selectedIndex = 0;
       });
@@ -219,10 +249,12 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     setState(() => _authenticating = true);
     _idleTimer?.cancel();
     try {
-      final ok = await _controller?.invokeMethod<bool>('unlockApp') ?? false;
+      final ok = await _requestChannel.invokeMethod<bool>('unlockApp') ?? false;
       if (!mounted) return;
-      if (!ok) setState(() => _footerMessage = '验证未完成，请重试');
+      if (!ok) _setFooter('验证未完成，请重试');
       await _fetchEntries();
+    } catch (_) {
+      _setFooter('暂时无法进行系统验证');
     } finally {
       if (mounted) setState(() => _authenticating = false);
       _pokeIdleTimer();
@@ -236,13 +268,13 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     if (workspace['mode'] == 'system') {
       try {
         final ok =
-            await _controller?.invokeMethod<bool>('unlockWorkspace', {
+            await _requestChannel.invokeMethod<bool>('unlockWorkspace', {
               'id': workspace['id'],
             }) ??
             false;
-        if (mounted && !ok) setState(() => _footerMessage = '系统验证未完成');
+        if (!ok) _setFooter('系统验证未完成');
       } catch (_) {
-        if (mounted) setState(() => _footerMessage = '暂时无法进行系统验证');
+        _setFooter('暂时无法进行系统验证');
       } finally {
         _authenticating = false;
         await _fetchEntries();
@@ -257,53 +289,68 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: Text('解锁 ${workspace['name']}'),
-          content: TextField(
-            controller: password,
-            autofocus: true,
-            obscureText: true,
-            enabled: !busy,
-            decoration: InputDecoration(labelText: '本机工作区密码', errorText: error),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消'),
+        builder: (context, update) {
+          Future<void> submit() async {
+            if (busy) return;
+            update(() => busy = true);
+            try {
+              accepted =
+                  await _requestChannel.invokeMethod<bool>('unlockWorkspace', {
+                    'id': workspace['id'],
+                    'password': password.text,
+                  }) ??
+                  false;
+            } catch (_) {
+              accepted = false;
+            }
+            if (!dialogContext.mounted ||
+                ModalRoute.of(dialogContext)?.isCurrent != true) {
+              return;
+            }
+            if (accepted) {
+              Navigator.pop(dialogContext);
+            } else {
+              update(() {
+                busy = false;
+                error = '密码错误、暂时冷却或应用已锁定';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text('解锁 ${workspace['name']}'),
+            content: TextField(
+              controller: password,
+              autofocus: true,
+              obscureText: true,
+              readOnly: busy,
+              onSubmitted: (_) => submit(),
+              decoration: InputDecoration(
+                labelText: '本机工作区密码',
+                errorText: error,
+              ),
             ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      update(() => busy = true);
-                      final ok =
-                          await _controller?.invokeMethod<bool>(
-                            'unlockWorkspace',
-                            {'id': workspace['id'], 'password': password.text},
-                          ) ??
-                          false;
-                      if (!dialogContext.mounted) return;
-                      if (ok) {
-                        accepted = true;
-                        Navigator.pop(dialogContext);
-                      } else {
-                        update(() {
-                          busy = false;
-                          error = '密码错误、暂时冷却或应用已锁定';
-                        });
-                      }
-                    },
-              child: Text(busy ? '验证中…' : '解锁'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: Text(busy ? '验证中…' : '解锁'),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (!accepted) {
-      await _controller?.invokeMethod<void>(
-        'cancelWorkspaceUnlock',
-        workspace['id'],
-      );
+      try {
+        await _requestChannel.invokeMethod<void>(
+          'cancelWorkspaceUnlock',
+          workspace['id'],
+        );
+      } catch (_) {}
     }
     // Dialog disposal follows the exit animation.
     await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -333,7 +380,12 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
         return KeyEventResult.handled;
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
-        if (list.isNotEmpty) {
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (_loaded && _locked) {
+          _unlockApp();
+        } else if (_lockedWorkspace case final workspace?) {
+          _unlockWorkspace(workspace);
+        } else if (list.isNotEmpty) {
           _fill(list[_selectedIndex.clamp(0, list.length - 1)]);
         }
         return KeyEventResult.handled;
@@ -352,7 +404,7 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
   /// 让选中项滚进可视区（按固定行高估算即可）。
   void _ensureSelectedVisible(int index) {
     if (!_scrollCtrl.hasClients) return;
-    const double itemExtent = 56;
+    const double itemExtent = _entryHeight;
     final double top = index * itemExtent;
     final double viewport = _scrollCtrl.position.viewportDimension;
     final double offset = _scrollCtrl.offset;
@@ -366,30 +418,46 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
   Future<void> _hide({bool restoreTarget = false}) async {
     if (_authenticating) return;
     _idleTimer?.cancel();
+    _footerTimer?.cancel();
     _requestGeneration++;
     _searchCtrl.clear();
     if (mounted) {
       setState(() {
         _entries = [];
-        _lockedWorkspaces = [];
+        _workspaceName = null;
+        _lockedWorkspace = null;
         _selectedIndex = 0;
         _footerMessage = null;
+        _accessibilityRequired = false;
       });
     }
-    await _controller?.invokeMethod<void>('panelHidden', restoreTarget);
+    try {
+      await _requestChannel.invokeMethod<void>('panelHidden', restoreTarget);
+    } catch (_) {}
   }
 
-  Future<void> _fill(_Entry entry) async {
+  Future<void> _fill(_Entry entry, [String field = 'password']) async {
+    if (field == 'password' && !entry.hasPassword) {
+      _setFooter('没有主密码，请选择该条目中的其他字段');
+      return;
+    }
     _idleTimer?.cancel();
     try {
-      await _controller?.invokeMethod<void>('fill', entry.id);
-    } catch (_) {}
+      await _requestChannel.invokeMethod<void>('fill', {
+        'id': entry.id,
+        'field': field,
+      });
+    } catch (_) {
+      _setFooter('暂时无法填充，请重试');
+    } finally {
+      _pokeIdleTimer();
+    }
   }
 
   /// 10 秒无操作自动隐藏。
   void _pokeIdleTimer() {
     _idleTimer?.cancel();
-    if (_authenticating) return;
+    if (!mounted || _authenticating || _accessibilityRequired) return;
     _idleTimer = Timer(_idleTimeout, () {
       if (mounted) _hide();
     });
@@ -402,8 +470,9 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
     if (state != AppLifecycleState.resumed) {
       // inactive：窗口失去键盘焦点。稍等一拍避免误触发。
       Timer(const Duration(milliseconds: 150), () {
-        if (WidgetsBinding.instance.lifecycleState !=
-            AppLifecycleState.resumed) {
+        if (mounted &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
           _hide();
         }
       });
@@ -451,13 +520,15 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
                 child: TextField(
                   controller: _searchCtrl,
                   focusNode: _searchFocus,
-                  autofocus: true,
+                  autofocus: !Platform.isMacOS,
                   style: const TextStyle(
                     color: ThemeConfig.textColor,
                     fontSize: 15,
                   ),
                   decoration: InputDecoration(
-                    hintText: '搜索账号…',
+                    hintText: _workspaceName == null
+                        ? '搜索账号…'
+                        : '在 $_workspaceName 中搜索账号…',
                     prefixIcon: const Icon(Icons.search, size: 18),
                     suffixIcon: _searchCtrl.text.isEmpty
                         ? null
@@ -480,19 +551,13 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
                     label: Text(_authenticating ? '验证中…' : '解锁 KeyRing'),
                   ),
                 ),
-              if (_loaded && !_locked && _lockedWorkspaces.isNotEmpty)
+              if (_lockedWorkspace case final workspace?)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final w in _lockedWorkspaces)
-                        ActionChip(
-                          avatar: const Icon(Icons.lock_outline, size: 16),
-                          label: Text(w['name'] as String),
-                          onPressed: () => _unlockWorkspace(w),
-                        ),
-                    ],
+                  child: ActionChip(
+                    avatar: const Icon(Icons.lock_outline, size: 16),
+                    label: Text('解锁 ${workspace['name']}'),
+                    onPressed: () => _unlockWorkspace(workspace),
                   ),
                 ),
               Expanded(
@@ -504,18 +569,13 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                       )
+                    : _locked || _lockedWorkspace != null
+                    ? const SizedBox.shrink()
                     : list.isEmpty
-                    ? const Center(
-                        child: Text(
-                          '没有可用账号，请搜索或解锁工作区',
-                          style: TextStyle(
-                            color: ThemeConfig.secondaryTextColor,
-                            fontSize: ThemeConfig.fontSizeCaption,
-                          ),
-                        ),
-                      )
+                    ? const Center(child: Text('没有可用账号'))
                     : ListView.builder(
                         controller: _scrollCtrl,
+                        itemExtent: _entryHeight,
                         itemCount: list.length,
                         itemBuilder: (BuildContext context, int index) {
                           final _Entry e = list[index];
@@ -526,6 +586,7 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
                               _pokeIdleTimer();
                               _fill(e);
                             },
+                            onFillField: (field) => _fill(e, field),
                             onHover: (bool hovering) {
                               if (hovering && selected != index) {
                                 setState(() => _selectedIndex = index);
@@ -560,12 +621,19 @@ class _QuickFillWindowPageState extends State<QuickFillWindowPage>
                         ),
                       )
                     else
-                      const Text(
-                        '↑↓ 选择 · ↵ 填充 · Esc 关闭',
-                        style: TextStyle(
+                      Text(
+                        _locked || _lockedWorkspace != null
+                            ? '↵ 解锁 · Esc 关闭'
+                            : '↑↓ 选择 · ↵ 填密码 · Esc 关闭',
+                        style: const TextStyle(
                           color: ThemeConfig.hintTextColor,
                           fontSize: 11,
                         ),
+                      ),
+                    if (_accessibilityRequired)
+                      TextButton(
+                        onPressed: _openAccessibilitySettings,
+                        child: const Text('打开系统设置'),
                       ),
                   ],
                 ),
@@ -582,14 +650,32 @@ class _EntryTile extends StatelessWidget {
   const _EntryTile({
     required this.entry,
     required this.onTap,
+    required this.onFillField,
     this.highlighted = false,
     this.onHover,
   });
 
   final _Entry entry;
   final VoidCallback onTap;
+  final ValueChanged<String> onFillField;
   final ValueChanged<bool>? onHover;
   final bool highlighted;
+
+  Widget _fieldButton(String label, String field) => TextButton(
+    style: TextButton.styleFrom(
+      minimumSize: const Size(40, 30),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    onPressed: () => onFillField(field),
+    child: Tooltip(
+      message: label,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 90),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -639,22 +725,25 @@ class _EntryTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (entry.workspace.isNotEmpty) ...<Widget>[
+                if (entry.username.isNotEmpty ||
+                    entry.hasPassword ||
+                    entry.extraPasswords.isNotEmpty) ...[
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * .58,
                     ),
-                    decoration: BoxDecoration(
-                      color: ThemeConfig.primarySoft,
-                      borderRadius: BorderRadius.circular(ThemeConfig.radiusSm),
-                    ),
-                    child: Text(
-                      entry.workspace,
-                      style: const TextStyle(
-                        color: ThemeConfig.primaryColor,
-                        fontSize: 10.5,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (entry.username.isNotEmpty)
+                            _fieldButton('账号', 'username'),
+                          if (entry.hasPassword) _fieldButton('密码', 'password'),
+                          for (final field in entry.extraPasswords.entries)
+                            _fieldButton(field.value, 'extra:${field.key}'),
+                        ],
                       ),
                     ),
                   ),

@@ -1212,14 +1212,16 @@ class _HomeScreenState extends State<HomeScreen> {
             color: _buildSyncIconColor(),
             tooltip: _buildSyncTooltip(),
           ),
+          IconButton(
+            onPressed: _showLockScreen,
+            icon: const Icon(Icons.lock_outline),
+            tooltip: '立即锁定',
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: '更多',
             onSelected: (String value) {
               switch (value) {
-                case 'lock':
-                  _showLockScreen();
-                  break;
                 case 'export':
                   _exportData();
                   break;
@@ -1245,16 +1247,6 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             },
             itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-              const PopupMenuItem<String>(
-                value: 'lock',
-                child: ListTile(
-                  leading: Icon(Icons.lock_outline),
-                  title: Text('立即锁定'),
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                ),
-              ),
-              const PopupMenuDivider(),
               const PopupMenuItem<String>(
                 value: 'settings',
                 child: ListTile(
@@ -1392,7 +1384,13 @@ class _HomeScreenState extends State<HomeScreen> {
         if (value == _selectedWorkspaceId || _switchingWorkspace) return;
         _switchingWorkspace = true;
         try {
-          if (!await _authorize(value) || !mounted) return;
+          final authorized = await authorizeWorkspace(
+            context,
+            widget.repository,
+            value,
+            requireFreshVerification: true,
+          );
+          if (!authorized || !mounted) return;
           await widget.repository.selectWorkspace(value);
           if (!mounted || AppLockState.isLocked) return;
           setState(() {
@@ -1446,7 +1444,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Flexible(
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
             const Icon(
               Icons.expand_more,
               size: 22,

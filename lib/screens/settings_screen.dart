@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 
 import '../models/workspace.dart';
+import '../services/desktop_window_settings.dart';
 import '../services/device_service.dart';
 import '../services/global_hotkey_service.dart';
 import '../services/hotkey_settings_service.dart';
@@ -35,6 +37,38 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   HotkeyConfig get _config => widget.hotkeyService.config;
   bool _saving = false;
+  final DesktopWindowSettings _desktopWindowSettings = DesktopWindowSettings();
+  bool? _menuBarOnlyOnClose;
+  bool _savingDesktopSettings = false;
+
+  bool get _supportsMenuBarOnly => !kIsWeb && Platform.isMacOS;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_supportsMenuBarOnly) _loadDesktopSettings();
+  }
+
+  Future<void> _loadDesktopSettings() async {
+    try {
+      final enabled = await _desktopWindowSettings.menuBarOnlyOnClose();
+      if (mounted) setState(() => _menuBarOnlyOnClose = enabled);
+    } catch (_) {
+      if (mounted) _toast('无法读取后台运行设置');
+    }
+  }
+
+  Future<void> _setMenuBarOnlyOnClose(bool enabled) async {
+    setState(() => _savingDesktopSettings = true);
+    try {
+      await _desktopWindowSettings.setMenuBarOnlyOnClose(enabled);
+      if (mounted) setState(() => _menuBarOnlyOnClose = enabled);
+    } catch (_) {
+      if (mounted) _toast('保存后台运行设置失败，请重试');
+    } finally {
+      if (mounted) setState(() => _savingDesktopSettings = false);
+    }
+  }
 
   /// 修饰键本身的物理键：录制器在"只按住修饰键还没按主键"时也会回调，
   /// 这些过渡事件直接忽略，等用户继续按主键。
@@ -137,6 +171,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: Text('后台自动锁定'),
             subtitle: Text('离开 KeyRing 满 2 分钟后锁定；短暂切走再返回可继续使用。'),
           ),
+          if (_supportsMenuBarOnly)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.web_asset_outlined),
+              title: const Text('关闭窗口时仅在菜单栏运行'),
+              subtitle: const Text('关闭主窗口后隐藏程序坞图标，仍可用全局快捷键唤起快速填充。'),
+              value: _menuBarOnlyOnClose ?? true,
+              onChanged: _menuBarOnlyOnClose == null || _savingDesktopSettings
+                  ? null
+                  : _setMenuBarOnlyOnClose,
+            ),
           const SizedBox(height: ThemeConfig.space16),
           const Text(
             '全局快捷键',

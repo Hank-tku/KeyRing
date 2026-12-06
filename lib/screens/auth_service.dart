@@ -6,13 +6,9 @@ import 'package:local_auth_android/local_auth_android.dart';
 class AuthService {
   final LocalAuthentication _localAuth = LocalAuthentication();
 
-  // 检查设备是否支持生物识别或密码验证
+  // 已录入生物信息时才把生物识别作为默认解锁方式。
   Future<bool> canUseBiometrics() async {
-    try {
-      return await _localAuth.canCheckBiometrics;
-    } catch (e) {
-      return false;
-    }
+    return (await getAvailableBiometrics()).isNotEmpty;
   }
 
   // auth_service.dart

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
+import '../models/secret_field.dart';
 import '../screens/auth_service.dart';
 import '../services/app_lock_state.dart';
 import '../services/foreground_app_service.dart';
@@ -20,12 +21,17 @@ class QuickFillHost {
   }) {
     AppLockState.listenable.addListener(_accessChanged);
     repository.access.addListener(_accessChanged);
+    repository.workspaceSelection.addListener(_accessChanged);
   }
   final PasswordRepository repository;
   final void Function(bool)? onVisibilityChanged;
   final void Function(String, bool) onFeedback;
   static const _cmdChannel = WindowMethodChannel(
     'keyring.quickfill/cmd',
+    mode: ChannelMode.unidirectional,
+  );
+  static const _requestChannel = WindowMethodChannel(
+    'keyring.quickfill/requests',
     mode: ChannelMode.unidirectional,
   );
   WindowController? _window;
@@ -42,7 +48,7 @@ class QuickFillHost {
   }
 
   Future<void> toggle() async {
-    if (_opening || _authenticating) return;
+    if (_opening || _authenticating || _filling) return;
     if (_visible) {
       await hide(restoreTarget: true);
     } else {
@@ -65,18 +71,18 @@ class QuickFillHost {
     try {
       _hasTarget = await ForegroundAppService.remember();
       if (_window == null) {
+        await _requestChannel.setMethodCallHandler(_onWindowCall);
         _window = await WindowController.create(
           const WindowConfiguration(
             arguments: 'quick_fill',
             hiddenAtLaunch: true,
           ),
         );
-        await _window!.setWindowMethodHandler(_onWindowCall);
       }
       _visible = true;
       onVisibilityChanged?.call(true);
-      await _push('refresh');
       await _showPanel();
+      await _push('refresh', {'clearFeedback': true});
     } catch (_) {
       _visible = false;
       onVisibilityChanged?.call(false);
@@ -86,22 +92,31 @@ class QuickFillHost {
     }
   }
 
-  Future<void> hide({bool restoreTarget = false}) async {
+  Future<bool> hide({
+    bool restoreTarget = false,
+    bool requirePanelFocus = false,
+  }) async {
     _session++;
     _visible = false;
     onVisibilityChanged?.call(false);
+    bool dismissed = true;
     if (Platform.isMacOS) {
-      await ForegroundAppService.hidePanel();
+      dismissed = await ForegroundAppService.hidePanel(
+        requireFocus: requirePanelFocus,
+      );
     } else {
       await _window?.hide();
     }
     if (restoreTarget && _hasTarget) await ForegroundAppService.activate();
+    return dismissed;
   }
 
   Future<void> dispose() async {
     AppLockState.listenable.removeListener(_accessChanged);
     repository.access.removeListener(_accessChanged);
+    repository.workspaceSelection.removeListener(_accessChanged);
     if (_window != null) await hide();
+    await _requestChannel.setMethodCallHandler(null);
   }
 
   Future<void> _push(String method, [dynamic args]) async {
@@ -113,42 +128,49 @@ class QuickFillHost {
   Future<dynamic> _onWindowCall(MethodCall call) async {
     switch (call.method) {
       case 'requestItems':
-        final locked = AppLockState.isLocked;
-        final workspaces = repository.workspacesNotifier.value;
+        final locked = AppLockState.isLocked || (!_visible && !_opening);
+        final workspaceId = repository.selectedWorkspaceId;
+        final workspace = repository.workspacesNotifier.value
+            .where((workspace) => workspace.id == workspaceId)
+            .firstOrNull;
+        final canAccess =
+            !locked &&
+            workspace != null &&
+            repository.access.canAccess(workspaceId);
         return jsonEncode({
           'locked': locked,
-          'workspaces': locked
-              ? []
-              : [
-                  for (final w in workspaces)
-                    if (!repository.access.canAccess(w.id))
-                      {
-                        'id': w.id,
-                        'name': w.name,
-                        'mode': repository.access.modeFor(w.id).name,
-                      },
-                ],
-          'items': locked
-              ? []
-              : [
+          'workspaceName': locked ? null : workspace?.name,
+          'lockedWorkspace': !locked && !canAccess && workspace != null
+              ? {
+                  'id': workspace.id,
+                  'name': workspace.name,
+                  'mode': repository.access.modeFor(workspaceId).name,
+                }
+              : null,
+          'items': canAccess
+              ? [
                   for (final item in repository.itemsNotifier.value)
-                    if (repository.access.canAccess(item.workspaceId))
+                    if (item.workspaceId == workspaceId)
                       {
                         'id': item.id,
                         'title': item.title,
                         'username': item.username,
+                        'hasPassword': item.password.isNotEmpty,
+                        'extraPasswords': {
+                          for (final field in item.customFields)
+                            if (field.type == SecretFieldType.password &&
+                                field.value.isNotEmpty)
+                              field.id: field.label,
+                        },
                         'url': item.url ?? '',
-                        'workspace':
-                            workspaces
-                                .where((w) => w.id == item.workspaceId)
-                                .firstOrNull
-                                ?.name ??
-                            '',
                       },
-                ],
+                ]
+              : [],
         });
       case 'unlockApp':
-        if (_authenticating) return false;
+        if (!AppLockState.isLocked || !_visible || _authenticating) {
+          return false;
+        }
         _authenticating = true;
         final session = _session;
         final generation = repository.access.generation;
@@ -172,10 +194,14 @@ class QuickFillHost {
         final args = Map<String, dynamic>.from(call.arguments as Map);
         final session = _session;
         final id = args['id'] as String;
+        if (id != repository.selectedWorkspaceId) return false;
         final isSystem =
             repository.access.modeFor(id) == WorkspaceUnlockMode.system;
         bool current() =>
-            session == _session && _visible && !AppLockState.isLocked;
+            session == _session &&
+            _visible &&
+            !AppLockState.isLocked &&
+            id == repository.selectedWorkspaceId;
         if (isSystem) {
           _authenticating = true;
           await ForegroundAppService.setPanelAuthenticating(true);
@@ -196,62 +222,129 @@ class QuickFillHost {
           }
         }
       case 'cancelWorkspaceUnlock':
-        repository.access.lock(call.arguments as String);
-        return null;
-      case 'fill':
-        final id = call.arguments as String?;
-        if (id != null && !_filling) {
-          await hide();
-          unawaited(_fill(id));
+        if (_visible && call.arguments == repository.selectedWorkspaceId) {
+          repository.access.lock(repository.selectedWorkspaceId);
         }
         return null;
+      case 'fill':
+        final args = call.arguments;
+        if (args is Map &&
+            args['id'] is String &&
+            args['field'] is String &&
+            _visible &&
+            !_filling &&
+            !_authenticating) {
+          unawaited(_fill(args['id'] as String, args['field'] as String));
+        }
+        return null;
+      case 'openAccessibilitySettings':
+        if (!_visible) return false;
+        final opened = await KeyboardInjectService.openAccessibilitySettings();
+        if (opened && _visible) await hide();
+        return opened;
       case 'panelHidden':
-        if (!_authenticating) await hide(restoreTarget: call.arguments == true);
+        if (_visible && !_authenticating) {
+          await hide(restoreTarget: call.arguments == true);
+        }
         return null;
       default:
         return null;
     }
   }
 
-  Future<void> _notifyPanelError(String message) async {
+  Future<void> _notifyPanelError(
+    String message, {
+    bool accessibilityRequired = false,
+  }) async {
     _visible = true;
     onVisibilityChanged?.call(true);
     await _showPanel();
     await _push('refresh');
-    await _push('feedback', {'message': message, 'ok': false});
+    await _push('feedback', {
+      'message': message,
+      'accessibilityRequired': accessibilityRequired,
+    });
   }
 
-  Future<void> _fill(String id) async {
-    if (_filling) return;
+  Future<void> _fill(String id, String field) async {
     _filling = true;
     final generation = repository.access.generation;
+    final workspaceId = repository.selectedWorkspaceId;
+    var session = _session;
+    bool current() =>
+        session == _session &&
+        generation == repository.access.generation &&
+        !AppLockState.isLocked &&
+        workspaceId == repository.selectedWorkspaceId &&
+        repository.access.canAccess(workspaceId);
     try {
       final item = await repository.getByIdAsync(id);
-      if (item == null ||
-          AppLockState.isLocked ||
-          !repository.access.canAccess(item.workspaceId)) {
-        await _notifyPanelError('请先解锁对应工作区');
+      if (!current() || item == null || item.workspaceId != workspaceId) {
+        if (_visible) {
+          await _push('feedback', {'message': '请从当前工作区选择可用账号'});
+        }
         return;
       }
-      if (!_hasTarget || !await ForegroundAppService.activate()) {
-        await _notifyPanelError('无法返回目标应用，请在目标输入框中重新按快捷键');
+      final value = switch (field) {
+        'username' => item.username,
+        'password' => item.password,
+        _ when field.startsWith('extra:') =>
+          item.customFields
+              .where(
+                (entry) =>
+                    entry.type == SecretFieldType.password &&
+                    entry.id == field.substring(6),
+              )
+              .firstOrNull
+              ?.value,
+        _ => null,
+      };
+      if (value == null || value.isEmpty) {
+        await _push('feedback', {'message': '所选字段为空或已删除'});
         return;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (generation != repository.access.generation ||
-          AppLockState.isLocked ||
-          !repository.access.canAccess(item.workspaceId) ||
-          !await ForegroundAppService.isTargetActive()) {
+      const targetError = '无法返回目标输入框，请在输入框中重新按快捷键';
+      if (!_hasTarget) {
+        await _push('feedback', {'message': targetError});
         return;
       }
-      final ok = await KeyboardInjectService.typeCredentials(
-        username: item.username,
-        password: item.password,
+      session++;
+      final dismissed = await hide(requirePanelFocus: true);
+      if (!current()) return;
+      if (!dismissed) {
+        _hasTarget = false;
+        await _notifyPanelError('快速填充已失去焦点，请在目标输入框中重新按快捷键');
+        return;
+      }
+      final targetReady = await ForegroundAppService.activate();
+      // Let the original app regain keyboard focus after the panel closes.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      final targetActive =
+          targetReady && await ForegroundAppService.isTargetActive();
+      if (!current()) return;
+      if (!targetActive) {
+        _hasTarget = false;
+        await _notifyPanelError(targetError);
+        return;
+      }
+      final result = await KeyboardInjectService.typeCredentials(
+        username: '',
+        password: value,
       );
-      onFeedback(ok ? '已填充' : '填充失败', ok);
-      if (!ok) await _notifyPanelError('填充失败，请检查系统辅助功能权限');
+      final filled = result == KeyboardFillResult.filled;
+      onFeedback(filled ? '已填充' : '填充失败', filled);
+      if (!filled && current()) {
+        if (result == KeyboardFillResult.accessibilityRequired) {
+          await _notifyPanelError(
+            '请在系统设置的「隐私与安全性 → 辅助功能」中启用 KeyRing',
+            accessibilityRequired: true,
+          );
+        } else {
+          await _notifyPanelError('填充失败，请检查目标输入框');
+        }
+      }
     } catch (_) {
-      await _notifyPanelError('填充失败，请重新选择目标输入框');
+      if (current()) await _notifyPanelError('填充失败，请重新选择目标输入框');
     } finally {
       _filling = false;
     }

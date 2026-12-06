@@ -9,21 +9,19 @@ final _pendingAuthorizations = Expando<Map<String, Future<bool>>>();
 Future<bool> authorizeWorkspace(
   BuildContext context,
   PasswordRepository repository,
-  String id,
-) async {
+  String id, {
+  bool requireFreshVerification = false,
+}) async {
   if (AppLockState.isLocked) return false;
   if (!repository.workspacesNotifier.value.any((w) => w.id == id)) return false;
-  if (repository.access.canAccess(id)) return true;
   if (!repository.access.isProtected(id)) return true;
+  if (!requireFreshVerification && repository.access.canAccess(id)) return true;
   // Repeated clicks share one prompt instead of stacking password dialogs.
   final pending = _pendingAuthorizations[repository] ??= {};
-  final result = await (pending[id] ??= _requestAuthorization(
-    context,
-    repository,
-    id,
-  ).whenComplete(() {
-    pending.remove(id);
-  }));
+  final result = await (pending[id] ??=
+      _requestAuthorization(context, repository, id).whenComplete(() {
+        pending.remove(id);
+      }));
   return result &&
       context.mounted &&
       !AppLockState.isLocked &&
@@ -43,7 +41,7 @@ Future<bool> _requestAuthorization(
     if (!ok && context.mounted && !AppLockState.isLocked) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('系统验证未完成，工作区保持锁定')));
+      ).showSnackBar(const SnackBar(content: Text('系统验证未完成')));
     }
     return ok && context.mounted && !AppLockState.isLocked;
   }

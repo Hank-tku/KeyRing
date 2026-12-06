@@ -35,7 +35,10 @@ class ForegroundAppService {
 
   /// macOS uses a nonactivating NSPanel; never activate the application.
   static Future<void> showPanel() => _channel.invokeMethod<void>('showPanel');
-  static Future<void> hidePanel() => _channel.invokeMethod<void>('hidePanel');
+
+  /// A selection can fill only while the panel still owns keyboard focus.
+  static Future<bool> hidePanel({bool requireFocus = false}) async =>
+      await _channel.invokeMethod<bool>('hidePanel', requireFocus) ?? false;
   static Future<void> setPanelAuthenticating(bool value) async {
     if (Platform.isMacOS) {
       await _channel.invokeMethod<void>('panelAuthenticating', value);

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -13,6 +14,7 @@ import 'screens/lock_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_lock_state.dart';
 import 'services/background_lock_controller.dart';
+import 'services/desktop_window_settings.dart';
 import 'services/global_hotkey_service.dart';
 import 'services/migration_service.dart';
 import 'services/password_repository.dart';
@@ -62,13 +64,19 @@ class KeyRingApp extends StatefulWidget {
 class _KeyRingAppState extends State<KeyRingApp>
     with WindowListener, TrayListener, WidgetsBindingObserver {
   bool _unlocked = false;
+  bool _autoAuthenticateOnLaunch = true;
+  int _unlockRequest = 0;
   bool _mainWindowFocused = true;
   bool _panelVisible = false;
+  static const _mainWindowChannel = MethodChannel('keyring/main_window');
   late final BackgroundLockController _backgroundLock;
   final ShortcutBus _shortcutBus = ShortcutBus();
   final GlobalHotkeyService _hotkeyService = GlobalHotkeyService();
+  final DesktopWindowSettings _desktopWindowSettings = DesktopWindowSettings();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   QuickFillHost? _quickFillHost;
+  late final Future<bool> _trayReady;
+  Future<void> _windowAction = Future<void>.value();
 
   static bool get _isDesktop =>
       !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
@@ -93,14 +101,22 @@ class _KeyRingAppState extends State<KeyRingApp>
     windowManager.setPreventClose(true);
 
     TrayManager.instance.addListener(this);
-    _initTray();
+    _trayReady = _initTray();
+    if (Platform.isMacOS) {
+      _mainWindowChannel.setMethodCallHandler((call) async {
+        if (call.method == 'reopen') await _showMainWindow();
+      });
+    }
 
     _hotkeyService.init(onTriggered: _toggleQuickFill);
   }
 
   void _onLockChanged() {
     if (!mounted) return;
-    setState(() => _unlocked = !AppLockState.isLocked);
+    setState(() {
+      _unlocked = !AppLockState.isLocked;
+      _autoAuthenticateOnLaunch = false;
+    });
     if (_unlocked) _backgroundLock.didUnlock();
     if (AppLockState.isLocked) {
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -116,6 +132,7 @@ class _KeyRingAppState extends State<KeyRingApp>
       windowManager.removeListener(this);
       TrayManager.instance.removeListener(this);
       TrayManager.instance.destroy();
+      if (Platform.isMacOS) _mainWindowChannel.setMethodCallHandler(null);
     }
     _quickFillHost?.dispose();
     _hotkeyService.dispose();
@@ -169,13 +186,15 @@ class _KeyRingAppState extends State<KeyRingApp>
     );
   }
 
-  Future<void> _initTray() async {
+  Future<bool> _initTray() async {
     try {
       await TrayManager.instance.setIcon('assets/tray/tray_icon.png');
       await TrayManager.instance.setToolTip('KeyRing');
       await TrayManager.instance.setContextMenu(_buildTrayMenu());
-    } catch (_) {
-      // 托盘初始化失败不影响主流程。
+      return true;
+    } catch (error) {
+      debugPrint('KeyRing tray setup failed: $error');
+      return false;
     }
   }
 
@@ -193,11 +212,32 @@ class _KeyRingAppState extends State<KeyRingApp>
     }
   }
 
-  Future<void> _showMainWindow() async {
+  // 原生关窗和菜单栏唤起共用队列，避免快速切换时覆盖 Dock 状态。
+  Future<void> _runWindowAction(Future<void> Function() action) {
+    return _windowAction = _windowAction.then((_) async {
+      if (!mounted) return;
+      try {
+        await action();
+      } catch (error) {
+        debugPrint('KeyRing window action failed: $error');
+      }
+    });
+  }
+
+  Future<void> _showMainWindow() => _runWindowAction(() async {
+    if (Platform.isMacOS && await windowManager.isSkipTaskbar()) {
+      await windowManager.setSkipTaskbar(false);
+    }
     await windowManager.show();
     await windowManager.restore();
     await windowManager.focus();
-  }
+    if (mounted && AppLockState.isLocked) {
+      setState(() {
+        _autoAuthenticateOnLaunch = false;
+        _unlockRequest++;
+      });
+    }
+  });
 
   /// 托盘「设置…」：唤起主窗口并进入设置页。
   ///
@@ -205,7 +245,7 @@ class _KeyRingAppState extends State<KeyRingApp>
   /// 只展示主窗口让用户先解锁。
   Future<void> _openSettings() async {
     await _showMainWindow();
-    if (AppLockState.isLocked) return;
+    if (!mounted || AppLockState.isLocked) return;
     _navigatorKey.currentState?.push(
       MaterialPageRoute<void>(
         builder: (_) => SettingsScreen(
@@ -222,7 +262,14 @@ class _KeyRingAppState extends State<KeyRingApp>
   void onWindowClose() {
     _mainWindowFocused = false;
     _updateForeground();
-    windowManager.hide();
+    _runWindowAction(() async {
+      await windowManager.hide();
+      if (Platform.isMacOS &&
+          await _trayReady &&
+          await _desktopWindowSettings.menuBarOnlyOnClose()) {
+        await windowManager.setSkipTaskbar(true);
+      }
+    });
   }
 
   void _updateForeground() =>
@@ -331,7 +378,8 @@ class _KeyRingAppState extends State<KeyRingApp>
               hotkeyService: _hotkeyService,
             )
           : LoginScreen(
-              autoAuthenticate: !_isDesktop,
+              autoAuthenticate: _autoAuthenticateOnLaunch,
+              unlockRequest: _unlockRequest,
               onUnlocked: () {
                 widget.repository.access.completeSystemAppUnlock();
               },

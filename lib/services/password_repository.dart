@@ -66,10 +66,13 @@ class PasswordRepository {
   final String? _dbPathOverride;
 
   Database? _db;
-  String _selectedWorkspaceId = Workspace.defaultId;
+  final ValueNotifier<String> _workspaceSelection = ValueNotifier(
+    Workspace.defaultId,
+  );
 
   /// Last successful selection on this device; this is not an access grant.
-  String get selectedWorkspaceId => _selectedWorkspaceId;
+  String get selectedWorkspaceId => _workspaceSelection.value;
+  ValueListenable<String> get workspaceSelection => _workspaceSelection;
   final ValueNotifier<List<PasswordItem>> itemsNotifier =
       ValueNotifier<List<PasswordItem>>(<PasswordItem>[]);
   final ValueNotifier<List<Workspace>> workspacesNotifier =
@@ -100,7 +103,7 @@ class PasswordRepository {
       where: 'key = ?',
       whereArgs: ['selectedWorkspaceId'],
     );
-    _selectedWorkspaceId = selection.isEmpty
+    _workspaceSelection.value = selection.isEmpty
         ? Workspace.defaultId
         : selection.first['value'] as String;
     await _ensureDefaultWorkspace();
@@ -228,6 +231,7 @@ class PasswordRepository {
 
   Future<void> dispose() async {
     access.dispose();
+    _workspaceSelection.dispose();
     await _db?.close();
   }
 
@@ -253,7 +257,7 @@ class PasswordRepository {
       orderBy: 'sortWeight ASC, createdAt ASC',
     );
     final workspaces = rows.map(Workspace.fromMap).toList();
-    if (!workspaces.any((w) => w.id == _selectedWorkspaceId)) {
+    if (!workspaces.any((w) => w.id == selectedWorkspaceId)) {
       await _saveWorkspaceSelection(
         workspaces.any((w) => w.id == Workspace.defaultId)
             ? Workspace.defaultId
@@ -268,7 +272,7 @@ class PasswordRepository {
       'key': 'selectedWorkspaceId',
       'value': id,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    _selectedWorkspaceId = id;
+    _workspaceSelection.value = id;
   }
 
   Future<void> selectWorkspace(String id) async {

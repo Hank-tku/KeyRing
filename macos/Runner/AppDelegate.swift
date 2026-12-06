@@ -5,6 +5,8 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  private var mainWindowChannel: FlutterMethodChannel?
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     // 常驻菜单栏模式（借鉴 1Password）：关窗只是隐藏窗口（Flutter 侧
     // window_manager preventClose 会拦截），退出走托盘菜单。
@@ -16,8 +18,20 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
-    super.applicationDidFinishLaunching(notification)
     QuickFillWindowStyler.install()
+    if let controller = mainFlutterWindow?.contentViewController as? FlutterViewController {
+      mainWindowChannel = FlutterMethodChannel(
+        name: "keyring/main_window", binaryMessenger: controller.engine.binaryMessenger)
+    }
+    super.applicationDidFinishLaunching(notification)
+  }
+
+  override func applicationShouldHandleReopen(
+    _ sender: NSApplication, hasVisibleWindows flag: Bool
+  ) -> Bool {
+    guard let channel = mainWindowChannel else { return true }
+    channel.invokeMethod("reopen", arguments: nil)
+    return false
   }
 }
 
@@ -84,6 +98,13 @@ enum QuickFillWindowStyler {
 enum ForegroundAppChannel {
   private static var rememberedApp: NSRunningApplication?
 
+  static var activeTargetPID: pid_t? {
+    guard let app = rememberedApp, !app.isTerminated,
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+    else { return nil }
+    return app.processIdentifier
+  }
+
   static func register(with controller: FlutterViewController) {
     let channel = FlutterMethodChannel(
       name: "keyring/foreground",
@@ -93,26 +114,29 @@ enum ForegroundAppChannel {
       case "remember":
         // 主窗口即将弹出小面板，此刻的前台应用就是填充目标。
         // 前台是 KeyRing 自己（或拿不到）：不记录，避免把密码填给自己。
-        let front = NSWorkspace.shared.frontmostApplication
-        if let ownId = Bundle.main.bundleIdentifier,
-           front?.bundleIdentifier == ownId {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else {
           rememberedApp = nil
           result(false)
           return
         }
         rememberedApp = front
-        result(front != nil)
+        result(true)
       case "activate":
-        guard let app = rememberedApp else {
+        guard let app = rememberedApp, !app.isTerminated else {
           result(false)
+          return
+        }
+        if activeTargetPID != nil {
+          result(true)
           return
         }
         let ok: Bool
         if #available(macOS 14.0, *) {
           ok = app.activate()
         } else {
-          // 仅 activateAllWindows 从后台激活经常失败，必须叠加 ignoring。
-          ok = app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+          ok = app.activate(options: [.activateIgnoringOtherApps])
         }
         result(ok)
       case "showPanel":
@@ -123,16 +147,19 @@ enum ForegroundAppChannel {
         QuickFillWindowStyler.positionAtMouse(panel)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
-        if let view = panel.contentView { panel.makeFirstResponder(view) }
+        // Flutter's text-input responder takes focus after the panel is visible.
         result(nil)
       case "hidePanel":
-        QuickFillWindowStyler.panelWindow?.orderOut(nil)
-        result(nil)
+        let panel = QuickFillWindowStyler.panelWindow
+        let requireFocus = call.arguments as? Bool == true
+        let dismissed = !requireFocus || panel?.isKeyWindow == true
+        panel?.orderOut(nil)
+        result(dismissed)
       case "panelAuthenticating":
         QuickFillWindowStyler.panelWindow?.authenticating = call.arguments as? Bool ?? false
         result(nil)
       case "isTargetActive":
-        result(rememberedApp != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == rememberedApp?.processIdentifier)
+        result(activeTargetPID != nil)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -196,7 +223,7 @@ enum HotkeyCheckChannel {
 /// `keyring/keyboard` 平台通道：模拟键盘输入（桌面快速填充）。
 ///
 /// 用 CGEvent 逐字符注入：用户名 → Tab → 密码。
-/// 需要「系统设置 > 隐私与安全性 > 辅助功能」授权，否则 post 静默失败。
+/// 需要「系统设置 > 隐私与安全性 > 辅助功能」授权。
 enum KeyboardInjectChannel {
   static func register(with controller: FlutterViewController) {
     let channel = FlutterMethodChannel(
@@ -212,7 +239,17 @@ enum KeyboardInjectChannel {
           result(FlutterError(code: "bad_args", message: "missing username/password", details: nil))
           return
         }
+        guard CGPreflightPostEventAccess() else {
+          result(FlutterError(
+            code: "accessibility_required", message: "Keyboard event access is required",
+            details: nil))
+          return
+        }
         result(Self.typeCredentials(username: username, password: password))
+      case "openAccessibilitySettings":
+        let settings = URL(
+          string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        result(settings.map { NSWorkspace.shared.open($0) } ?? false)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -220,51 +257,58 @@ enum KeyboardInjectChannel {
   }
 
   /// 逐段注入文本；CGEventKeyboardSetUnicodeString 每个事件最多 20 个 UTF-16 单元。
-  private static func typeText(_ text: String) -> Bool {
-    guard let source = CGEventSource(stateID: .combinedSessionState) else {
-      return false
-    }
+  private static func typeText(_ text: String, source: CGEventSource, pid: pid_t) -> Bool {
     let units = Array(text.utf16)
     var index = 0
     while index < units.count {
-      let end = min(index + 20, units.count)
-      var chunk = Array(units[index..<end])
-      chunk.append(0) // CGEvent 要求 null 结尾缓冲。
+      var end = min(index + 20, units.count)
+      if end < units.count, (0xD800...0xDBFF).contains(units[end - 1]) { end -= 1 }
+      let chunk = Array(units[index..<end])
       guard
         let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
         let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
       else { return false }
       chunk.withUnsafeBufferPointer { buf in
         down.keyboardSetUnicodeString(
-          stringLength: chunk.count - 1, unicodeString: buf.baseAddress)
+          stringLength: chunk.count, unicodeString: buf.baseAddress)
         up.keyboardSetUnicodeString(
-          stringLength: chunk.count - 1, unicodeString: buf.baseAddress)
+          stringLength: chunk.count, unicodeString: buf.baseAddress)
       }
-      down.post(tap: .cghidEventTap)
-      up.post(tap: .cghidEventTap)
+      down.flags = []
+      up.flags = []
+      down.postToPid(pid)
+      up.postToPid(pid)
       index = end
     }
     return true
   }
 
-  private static func pressTab() {
-    guard let source = CGEventSource(stateID: .combinedSessionState),
-          let down = CGEvent(keyboardEventSource: source, virtualKey: 0x30, keyDown: true),
+  private static func pressTab(source: CGEventSource, pid: pid_t) -> Bool {
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0x30, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: 0x30, keyDown: false)
-    else { return }
-    down.post(tap: .cghidEventTap)
-    up.post(tap: .cghidEventTap)
+    else { return false }
+    down.flags = []
+    up.flags = []
+    down.postToPid(pid)
+    up.postToPid(pid)
+    return true
   }
 
-  static func typeCredentials(username: String, password: String) -> Bool {
-    var ok = true
+  private static func typeCredentials(username: String, password: String) -> Bool {
+    guard let pid = ForegroundAppChannel.activeTargetPID,
+          let source = CGEventSource(stateID: .privateState)
+    else { return false }
     if !username.isEmpty {
-      ok = typeText(username) && ok
-      usleep(80_000)
-      pressTab()
-      usleep(80_000)
+      guard typeText(username, source: source, pid: pid) else { return false }
+      if !password.isEmpty {
+        usleep(80_000)
+        guard ForegroundAppChannel.activeTargetPID == pid,
+              pressTab(source: source, pid: pid)
+        else { return false }
+        usleep(80_000)
+      }
     }
-    ok = typeText(password) && ok
-    return ok
+    return ForegroundAppChannel.activeTargetPID == pid &&
+      typeText(password, source: source, pid: pid)
   }
 }

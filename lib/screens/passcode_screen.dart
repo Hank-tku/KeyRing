@@ -20,11 +20,14 @@ class _PasscodeScreenState extends State<PasscodeScreen> {
   bool _isVerifying = false;
 
   Future<void> _verifySystemPassword() async {
+    if (!mounted || _isVerifying || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     setState(() => _isVerifying = true);
     try {
-      final bool authenticated =
-          await _authService.authenticateWithSystemPassword();
-      if (!mounted) return;
+      final bool authenticated = await _authService
+          .authenticateWithSystemPassword();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (authenticated) {
         Navigator.of(context).pop();
         widget.onCorrect();
@@ -38,9 +41,9 @@ class _PasscodeScreenState extends State<PasscodeScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('验证出错: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('验证出错: $e')));
     } finally {
       if (mounted) {
         setState(() => _isVerifying = false);
@@ -77,10 +80,7 @@ class _PasscodeScreenState extends State<PasscodeScreen> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: <Color>[
-              ThemeConfig.mainBgColor,
-              Color(0xFF0B0D12),
-            ],
+            colors: <Color>[ThemeConfig.mainBgColor, Color(0xFF0B0D12)],
           ),
         ),
         child: SafeArea(
@@ -146,8 +146,9 @@ class _PasscodeScreenState extends State<PasscodeScreen> {
                         vertical: ThemeConfig.space12,
                       ),
                       shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(ThemeConfig.radiusMd),
+                        borderRadius: BorderRadius.circular(
+                          ThemeConfig.radiusMd,
+                        ),
                       ),
                     ),
                   ),

@@ -9,16 +9,18 @@ import 'passcode_screen.dart';
 /// 应用锁定/解锁页。
 ///
 /// 解锁方式委托给系统 local_auth（指纹 / 设备密码）。
-/// 进入页面后自动唤起认证，无需用户手动点击。
+/// 打开应用时自动唤起默认认证，再次主动打开时可重新唤起。
 /// 为缓解暴力尝试，对失败做计数与临时冷却。
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
     super.key,
     required this.onUnlocked,
     this.autoAuthenticate = true,
+    this.unlockRequest = 0,
   });
 
   final bool autoAuthenticate;
+  final int unlockRequest;
 
   final VoidCallback onUnlocked;
 
@@ -28,10 +30,11 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final AuthService _authService = AuthService();
+  final FocusNode _defaultButtonFocus = FocusNode();
   bool _isCheckingBiometrics = true;
   bool _canUseFingerprint = false;
-  bool _autoAuthTried = false;
   bool _authenticating = false;
+  bool _pendingUnlock = false;
 
   // 失败计数与冷却（缓解暴力重试）。
   int _failCount = 0;
@@ -51,7 +54,19 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _cooldownTimer?.cancel();
+    _defaultButtonFocus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(LoginScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.unlockRequest == oldWidget.unlockRequest) return;
+    if (_isCheckingBiometrics) {
+      _pendingUnlock = true;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _activateDefault());
+    }
   }
 
   Future<void> _checkBiometricSupport() async {
@@ -61,21 +76,21 @@ class _LoginScreenState extends State<LoginScreen> {
       _canUseFingerprint = canAuthenticate;
       _isCheckingBiometrics = false;
     });
-    // 检测完成后自动唤起认证。
-    if (canAuthenticate && widget.autoAuthenticate) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _autoAuthenticate());
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _defaultButtonFocus.requestFocus();
+      if (widget.autoAuthenticate || _pendingUnlock) {
+        _pendingUnlock = false;
+        _activateDefault();
+      }
+    });
   }
 
-  /// 打开页面后默认自动唤起认证（指纹优先，否则系统密码）。
-  Future<void> _autoAuthenticate() async {
-    if (_autoAuthTried || !mounted || _coolingDown) return;
-    _autoAuthTried = true;
-    if (_canUseFingerprint) {
-      await _authenticateWithFingerprint();
-    } else {
-      _authenticateWithPasscode();
-    }
+  Future<void> _activateDefault() async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    await (_canUseFingerprint
+        ? _authenticateWithFingerprint()
+        : _authenticateWithPasscode());
   }
 
   void _startCooldown() {
@@ -250,6 +265,7 @@ class _LoginScreenState extends State<LoginScreen> {
           SizedBox(
             width: 220,
             child: FilledButton.icon(
+              focusNode: _defaultButtonFocus,
               onPressed: disabled ? null : _authenticateWithFingerprint,
               icon: const Icon(Icons.fingerprint),
               label: Text(
@@ -298,6 +314,7 @@ class _LoginScreenState extends State<LoginScreen> {
           SizedBox(
             width: 220,
             child: FilledButton.icon(
+              focusNode: _defaultButtonFocus,
               onPressed: disabled ? null : _authenticateWithPasscode,
               icon: const Icon(Icons.key_outlined),
               label: Text(

@@ -113,7 +113,7 @@ void main() {
   );
 
   testWidgets(
-    'switching, recreating home and background grace reuse one session',
+    'switching requires the workspace password even with cached authorization',
     (tester) async {
       await tester.runAsync(
         () => repository.access.setPassword('work', 'synthetic-password'),
@@ -140,6 +140,21 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      Future<void> submitPassword(String password) async {
+        await tester.enterText(
+          find.widgetWithText(TextField, '本机工作区密码'),
+          password,
+        );
+        final unlock = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, '解锁'),
+        );
+        await tester.runAsync(unlock.onPressed! as Future<void> Function());
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+        await tester.pumpAndSettle();
+      }
+
       String selected() => tester
           .widget<PopupMenuButton<String>>(
             find.byWidgetPredicate(
@@ -159,22 +174,17 @@ void main() {
       expect(repository.selectedWorkspaceId, Workspace.defaultId);
       await choose('work');
       expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextField, '本机工作区密码'),
-        'synthetic-password',
-      );
-      final unlock = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '解锁'),
-      );
-      await tester.runAsync(unlock.onPressed! as Future<void> Function());
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pumpAndSettle();
+      await submitPassword('synthetic-password');
       expect(selected(), 'work');
       await choose(Workspace.defaultId);
+      expect(selected(), Workspace.defaultId);
       expect(repository.access.canAccess('work'), true);
       await choose('work');
+      expect(find.widgetWithText(TextField, '本机工作区密码'), findsOneWidget);
+      await submitPassword('wrong-password');
+      expect(find.text('密码不正确或验证已失效'), findsOneWidget);
+      expect(repository.selectedWorkspaceId, Workspace.defaultId);
+      await submitPassword('synthetic-password');
       expect(find.byType(AlertDialog), findsNothing);
       expect(selected(), 'work');
       await tester.pumpWidget(const SizedBox.shrink());
@@ -211,4 +221,16 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('home toolbar locks the app immediately', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(repository: repository)),
+    );
+    expect(AppLockState.isLocked, false);
+
+    await tester.tap(find.byTooltip('立即锁定'));
+
+    expect(AppLockState.isLocked, true);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
